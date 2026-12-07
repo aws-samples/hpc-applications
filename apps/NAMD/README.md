@@ -242,13 +242,15 @@ On more than one node, two things set NAMD's speed beyond the node count: the nu
 set, and two libfabric settings for EFA, which the launcher sets when each process has at most 8 cores.
 
 **The processes per node.** Each process's communication thread carries all of that process's messages to other
-processes, so on more than one node the process count sets how many threads share that work. On two nodes, give each
-process 8 cores; on four or more, 4. This was measured on hpc8a.96xlarge with the EFA settings below. On two nodes,
-`PROCS_PER_NODE=24` (8 cores per process) ran fastest of the seven layouts measured, on both bases of the tables below;
-on four and eight nodes, `PROCS_PER_NODE=48` (4 cores per process) ran 1.29 and 1.38 times as fast as 24 on the
-launcher's result. On hpc6id.32xlarge, 8 processes per node of 8 cores ran on two nodes. For the other types the
-advice is applied by cores per process: 24 or 48 processes per node on hpc7a.96xlarge, m8a.48xlarge, c8i.96xlarge and
-r8i.96xlarge, 12 or 24 on hpc6a.48xlarge, and 8 or 16 on hpc6id.32xlarge.
+processes, so on more than one node the process count sets how many threads share that work. Give each process 8 or 4
+cores: 24 or 48 processes per node on hpc8a.96xlarge, hpc7a.96xlarge, m8a.48xlarge, c8i.96xlarge and r8i.96xlarge, 12 or
+24 on hpc6a.48xlarge, and 8 or 16 on hpc6id.32xlarge. Which of the two runs faster depends on the system, the node count
+and the instance type, so measure both for yours: [Performance](#performance) gives both for every system and type
+measured, the faster in bold. In those runs, 8 cores per process ran 20STMV faster at every node count. 4 cores ran DHFR
+and ApoA1 faster on 2 nodes, F1-ATPase at every node count measured, and STMV on 4 or more, of hpc8a.96xlarge,
+hpc7a.96xlarge and c8i.96xlarge. On hpc6a.48xlarge and hpc6id.32xlarge, 8 cores ran every system but DHFR faster on 2
+nodes. On two hpc8a.96xlarge nodes, `PROCS_PER_NODE=24` ran STMV fastest of the seven layouts of the tables below, on
+both of their bases.
 
 **The EFA settings.** By default, libfabric's EFA provider registers the memory of each message larger than one
 packet with the EFA device as it sends it, through a cache that finds an earlier registration only when the new
@@ -321,7 +323,8 @@ step of steps 5,001 to 10,000.
 - On one node the settings changed the time per step by no more than the runs' own spread. Messages of 1 MiB or more
   are copied too, instead of read by the other node's device (RDMA read): STMV on two nodes sends none, a larger system
   or more nodes might.
-- These figures are for STMV with the launcher's build. 20STMV runs with one process per node (see "Benchmark models").
+- These figures are for STMV with the launcher's build, from 10,000-step runs. [Performance](#performance) gives every
+  system measured on more than one node, from 1,000-step runs with the two settings at 8 and 4 cores per process.
 
 ## Cores per node on hpc8a.96xlarge and hpc7a.96xlarge
 
@@ -379,7 +382,11 @@ The scripts' config, `20stmv2fs.namd` (NPT, a time step of 2 fs with rigid bonds
 third step), reads a compressed structure, which only NAMD's memory-optimized build (`./config --with-memopt`)
 reads. This build is a regular one, so the run's config takes the alternative the file carries, commented out:
 NAMD's plugin I/O (`usePluginIO yes`) and the js structure. A regular build keeps the whole structure in every NAMD
-process, so run 20STMV with one process per node, the default.
+process, so the processes per node set the memory 20STMV needs on each node. In the runs under
+[Performance](#performance), NAMD's `Benchmark time:` lines, which give one process's memory, gave 14,900 to 16,200 MB
+at 4 cores per process on 2 or more nodes, and 18,100 to 22,600 MB on one node at 8. 20STMV ran at 8 cores per process
+on one node and at 8 or 4 on more (24 or 48 processes per node on the 192-core types, 12 or 24 on hpc6a.48xlarge, 8 or
+16 on hpc6id.32xlarge), and 8 cores per process ran it faster at every node count.
 
 The launcher runs 1,000 steps of each deck by default (`TIMESTEPS`; DHFR's config takes them through its
 `num_steps_run`). It fetches each deck on first use and keeps it at `${BASE_DIR}/benchmarks/<MODEL>/`; delete that
