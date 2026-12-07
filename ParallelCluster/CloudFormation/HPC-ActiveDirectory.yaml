@@ -168,20 +168,16 @@ Resources:
   # -----------------------------------------------------------------------------
   # Domain admin bootstrap node: joins AD, creates seed users, generates LDAPS cert.
   # -----------------------------------------------------------------------------
+  # The node opens every connection it needs itself, and its role lets Session Manager reach it: no inbound rule.
   AdDomainAdminNodeSecurityGroup:
     Type: AWS::EC2::SecurityGroup
     Properties:
-      GroupDescription: Allow SSH access
+      GroupDescription: Domain admin node, no inbound access (reach it with Session Manager)
       SecurityGroupEgress:
         - CidrIp: 0.0.0.0/0
           FromPort: -1
           IpProtocol: "-1"
           ToPort: -1
-      SecurityGroupIngress:
-        - CidrIp: 0.0.0.0/0
-          FromPort: 22
-          IpProtocol: tcp
-          ToPort: 22
       VpcId: !Ref Vpc
 
   JoinRole:
