@@ -97,10 +97,11 @@ STAR-CCM+ 21.02 and later require glibc >= 2.28. Amazon Linux 2 has glibc 2.26.
 
 ## License
 
-Set the `PODLIC` environment variable before submitting:
+Set the `PODLIC` environment variable before submitting. Typed at the silent prompt, the
+key stays out of the shell's history:
 
 ```bash
-export PODLIC="your-pod-key-here"
+read -rs PODLIC && export PODLIC
 sbatch submit_batch.sbatch
 ```
 
@@ -111,8 +112,8 @@ Manager Parameter Store parameter (the nodes' role needs `ssm:GetParameter` on i
 PODLIC_SSM_PARAMETER=/starccm/pod-key sbatch submit_batch.sbatch -v 21.04.007 -s model.sim
 ```
 
-They pass the key to STAR-CCM+ in `LM_PROJECT` (what `-podkey` sets), which keeps it out
-of STAR-CCM+'s command line, log and `-benchmark` reports. Avoid `-l` on shared
+Every script passes the key to STAR-CCM+ in `LM_PROJECT` (what `-podkey` sets), which keeps
+it out of STAR-CCM+'s command line, log and `-benchmark` reports. Avoid `-l` on shared
 clusters: Slurm keeps a job's arguments in its job record.
 
 Or edit the `LICENSEOPTS` line in the script to use a license server instead.
