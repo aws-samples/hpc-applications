@@ -9,6 +9,61 @@ The scripts in [`x86/`](x86/) build and run NAMD 3.0 on x86_64 instances. The bu
 instance families: hpc8a, hpc7a, m8a, c8i, r8i, hpc6id and hpc6a. [`dynamodb/`](dynamodb/) holds the recorder that
 adds a run to the shared benchmark dataset (see "Contribute your results").
 
+## Best practices in brief
+
+From AWS runs of November 2026 on six instance types, 1,000 steps of each benchmark, with each CPU vendor's results
+against one node of the same vendor (see [Performance](#performance)):
+
+- **Processes per node.** Set `PROCS_PER_NODE` so that each process has 8 cores (24 processes per node on the 192-core
+  types, 12 on `hpc6a.48xlarge`, 8 on `hpc6id.32xlarge`), or 4 on more than one node (next item). On one node, the
+  default, one process per node, ran ApoA1 and F1-ATPase slower on every type measured that way, and STMV slower or
+  faster depending on the type:
+  - AMD: on one `hpc8a.96xlarge`, one process ran ApoA1 at 0.34×, F1-ATPase at 0.76× and STMV at 0.90× the rate of 24
+    processes of 8 cores. On one `hpc7a.96xlarge` and one `hpc6a.48xlarge`, it ran STMV at 1.06× and 1.08× the rate of 8
+    cores per process.
+  - Intel: on one `c8i.96xlarge` or `r8i.96xlarge`, one process ran each system measured that way at 0.15× to 0.17× the
+    rate of 24 processes of 8 cores. On one `hpc6id.32xlarge`, it ran STMV at 1.10× the rate of 8 processes of 8 cores.
+  - On two nodes, one process per node was slower still (see [AMD: processes per
+    node](#amd-processes-per-node-on-hpc8a96xlarge) and [Intel: processes per
+    node](#intel-processes-per-node-on-c8i96xlarge)).
+- **Cores per process on more than one node.** Measure both 8 and 4 for your system and node count. 8 cores per process
+  ran 20STMV faster at every node count of every type measured (4 cores ran it at 0.85× to 0.91× that rate). Otherwise:
+  - AMD: on `hpc8a.96xlarge` and `hpc7a.96xlarge`, 4 cores per process ran DHFR and ApoA1 faster on 2 nodes, F1-ATPase
+    on 2 to 8 and STMV on 4 and 8; 8 cores ran STMV faster on 2 nodes. On `hpc6a.48xlarge`, 8 cores ran every system but
+    DHFR faster on 2 nodes, and STMV on 2 to 8.
+  - Intel: on `c8i.96xlarge`, 4 cores per process ran DHFR and ApoA1 faster on 2 nodes, F1-ATPase on 2 and 4, and STMV
+    on 4; 8 cores ran STMV faster on 2 nodes. On `r8i.96xlarge`, 4 cores ran STMV faster on 2 nodes. On
+    `hpc6id.32xlarge`, 8 cores ran every system but DHFR faster on 2 nodes, and 4 cores ran F1-ATPase and STMV faster on
+    4 or more.
+- **Node count.** Small systems gain little from a second node; large ones keep scaling:
+  - AMD: on `hpc8a.96xlarge` and `hpc7a.96xlarge`, 2 nodes ran DHFR at 1.08× to 1.31× and ApoA1 at 1.06× to 1.18× the
+    rate of one node of the same type. F1-ATPase kept 82% to 89% parallel efficiency on 2 nodes and 61% to 75% on 4,
+    STMV 67% to 72% on 8, and 20STMV 91% to 93% on 8. On `hpc6a.48xlarge`, with 96 cores per node, ApoA1 kept 96% on 2
+    nodes, F1-ATPase 74% on 8 and STMV 75% on 16.
+  - Intel: on `c8i.96xlarge`, 2 nodes ran DHFR at 1.18× the rate of one node, and ApoA1 at 0.89×, slower than one.
+    F1-ATPase kept 77% parallel efficiency on 2 nodes, STMV 70% on 4 and 20STMV 97% on 4. On `hpc6id.32xlarge`, with 64
+    cores per node, STMV kept 72% on 8 nodes and 57% on 16.
+- **Instance type.**
+  - AMD: on one node, `hpc8a.96xlarge` ran the five systems at 1.36× to 1.71× the rate of one `hpc7a.96xlarge`, and it
+    was the fastest AMD type at every node count measured. `hpc6a.48xlarge`, with 96 cores and an AVX2 build, ran them
+    at 0.22× to 0.57×.
+  - Intel: on one node, `r8i.96xlarge` ran the five systems at 0.98× to 1.01× the rate of one `c8i.96xlarge`, and
+    `hpc6id.32xlarge`, with 64 cores, at 0.22× to 0.50×.
+- **Build.** Build NAMD on each instance family with its own target (`TARGET_CPU`, see "Build"); `hpc6a.48xlarge` takes
+  the AVX2 target, `TARGET_CPU=hpc6a`. The AVX-512 targets compile NAMD's tile-list kernels, which NAMD uses unless told
+  `+notiles`. On one node, STMV ran faster with them than with `+notiles` on the same type:
+  - AMD: 1.90 times as fast on `hpc8a.96xlarge`.
+  - Intel: 1.89 times as fast on `c8i.96xlarge`.
+- **EFA settings.** On more than one node, keep the two EFA settings that the launcher sets at 8 or fewer cores per
+  process (see "More than one node"): every result here on more than one node at 8 or 4 cores per process ran with them.
+  They were measured for NAMD with this build, and are not a recommendation for other applications on EFA.
+- **20STMV's memory.** Each process of this build holds the whole 21-million-atom system: NAMD's `Benchmark time:` lines
+  gave 14,900 to 16,200 MB of memory per process at 4 cores per process on 2 or more nodes, and 18,100 to 22,600 MB on
+  one node at 8. Give each node memory for all its processes (see "Benchmark models").
+- **Repeat each measurement.** Some points varied from run to run: F1-ATPase on 4 and 8 nodes of `hpc8a.96xlarge` and
+  `hpc7a.96xlarge` by up to 37% between the fastest and the slowest run of a point (see the † marks under
+  [Performance](#performance)).
+
 ## How the scripts run NAMD
 
 Charm++ has several network layers (`netlrts`, `mpi`, `ucx`, `ofi`, `verbs`, `multicore`). The build uses its `mpi`
@@ -150,7 +205,8 @@ MPI, the launcher waits while systemd-logind closes such a session (`loginctl sh
 Each NAMD process in SMP mode has one communication thread, which handles all of its messages to other processes.
 NAMD's user guide ("Improving Parallel Scaling" and "CPU Affinity") notes that this thread can limit an SMP build that
 spans several nodes, and shows `+pemap` and `+commap` for several processes per node. `PROCS_PER_NODE` (P) sets their
-number.
+number. The default, one process per node, ran most of the systems measured that way slower than processes of 8 cores,
+on one node too (see [Best practices in brief](#best-practices-in-brief) and [Performance](#performance)).
 
 - P divides the node's cores, C, into groups of G = C / P consecutive cores, one group per process, with at least two
   cores each.
@@ -286,6 +342,10 @@ values.
   below a full node, or groups that are neither whole CCDs nor half of one.
 - Other instance types and sizes get no list and no check.
 
+With one process below a full node, more cores are not always faster: on one hpc8a.96xlarge and one hpc7a.96xlarge,
+ApoA1 ran fastest at 96 cores and F1-ATPase at 144, and 24 processes of 8 cores on the full node ran both faster than
+one process at any count (see [AMD: one process below a full node](#amd-one-process-below-a-full-node)).
+
 ## Benchmark models
 
 | `MODEL` | System | Atoms | Steps in the deck | PME grid | Deck |
@@ -324,6 +384,256 @@ process, so run 20STMV with one process per node, the default.
 The launcher runs 1,000 steps of each deck by default (`TIMESTEPS`; DHFR's config takes them through its
 `num_steps_run`). It fetches each deck on first use and keeps it at `${BASE_DIR}/benchmarks/<MODEL>/`; delete that
 directory to fetch it again.
+
+## Performance
+
+The charts and tables below give relative values only: the speed the launcher reports, the days/ns of NAMD's last
+`Benchmark time:` line in a run of 1,000 steps (`TIMESTEPS`' default; see "Metrics"), as the median over each
+configuration's runs, against one node of the same CPU vendor and system = 1.00× (higher is faster). For the AMD types
+that node is one `hpc7a.96xlarge`, and for the Intel types one `c8i.96xlarge`, each with 24 processes per node of 8
+cores (7 worker threads and the communication thread). Parallel efficiency is a point's speed over its type's speed on
+one node at 8 cores per process, divided by the node count. Each CPU vendor is against a reference of its own: the
+tables never compare instance types of different vendors.
+
+The runs used this directory's scripts: NAMD 3.0.2, built by `x86/build_namd_x86.sbatch` with each type's target
+(AVX-512 with the tile-list kernels on every type but `hpc6a.48xlarge`, whose AVX2 build has none), with Charm++
+`mpi-linux-x86_64-smp` on Open MPI 4.1.7. Every node was full (192 cores, 96 on `hpc6a.48xlarge`, 64 on
+`hpc6id.32xlarge`), as 8 or 4 cores per process except in the tables of other layouts. On more than one node, Open MPI
+ran over EFA, with the launcher's two EFA settings at 8 and 4 cores per process (see "More than one node"). The runs
+were made in November 2026 in eu-north-1, with ParallelCluster 3.16.0, EFA installer 1.49.0 and Amazon Linux 2023;
+`c8i.96xlarge` and `r8i.96xlarge` had simultaneous multithreading turned off (ParallelCluster's
+`DisableSimultaneousMultithreading: true`). Values are medians of 3 runs, except where a cell gives its run count. †
+marks a point whose fastest and slowest runs differ by more than 5% of its median, and — a point that was not measured.
+DHFR and ApoA1 ran on 1 and 2 nodes only. Regenerate the charts with `python3 generate_charts.py` in
+[`Doc/img/NAMD/`](../../Doc/img/NAMD/).
+
+### AMD: one node
+
+![NAMD on one node of three AMD instance types](../../Doc/img/NAMD/NAMD-AMD-SingleNode.png)
+
+Relative performance on one node, at 8 cores per process (1 node `hpc7a.96xlarge` = 1.00×):
+
+| Benchmark (atoms) | `hpc8a.96xlarge` | `hpc7a.96xlarge` | `hpc6a.48xlarge` |
+|---|--:|--:|--:|
+| DHFR (23,558) | 1.36× | 1.00× | 0.57× |
+| ApoA1 (92,224) | 1.53× | 1.00× | 0.25× |
+| F1-ATPase (327,506) | 1.49× | 1.00× | 0.26× |
+| STMV (1,066,628) | 1.69× | 1.00× | 0.30× |
+| 20STMV (21,332,560) | 1.71× | 1.00× | 0.22× |
+
+With `+notiles`, which turns NAMD's AVX-512 tile-list kernels off, STMV ran on one `hpc8a.96xlarge` at 0.53× the rate
+with the kernels on, so the kernels ran it 1.90 times as fast (3 runs each, 24 processes per node).
+
+### AMD: more than one node
+
+![NAMD on more than one node of three AMD instance types](../../Doc/img/NAMD/NAMD-AMD-Scaling.png)
+
+Relative performance (1 node `hpc7a.96xlarge` = 1.00×) and, in brackets, parallel efficiency, at each node count with 8
+and with 4 cores per process; in **bold**, the faster of the two.
+
+`hpc8a.96xlarge`:
+
+| Nodes, processes per node (cores each) | DHFR | ApoA1 | F1-ATPase | STMV | 20STMV |
+|---|--:|--:|--:|--:|--:|
+| 1, 24 (8) | 1.36× | 1.53× | 1.49× | 1.69× | 1.71× |
+| 2, 24 (8) | 1.35× (49%) † | 1.44× (47%, 1 run) | 2.34× (78%) | **3.45×** (102%) | **3.32×** (97%) |
+| 2, 48 (4) | **1.79×** (66%) | **1.81×** (59%, 1 run) | **2.67×** (89%) | 3.11× (92%) | 2.88× (84%) |
+| 4, 24 (8) | — | — | 3.04× (51%, 5 runs) † | 5.35× (79%, 4 runs) † | **6.61×** (97%) |
+| 4, 48 (4) | — | — | **4.50×** (75%) † | **6.13×** (90%) | 5.80× (85%) |
+| 8, 24 (8) | — | — | 2.74× (23%) † | 7.00× (52%, 5 runs) † | **12.38×** (91%) |
+| 8, 48 (4) | — | — | **4.67×** (39%) † | **9.78×** (72%) | 11.22× (82%) |
+
+`hpc7a.96xlarge`:
+
+| Nodes, processes per node (cores each) | DHFR | ApoA1 | F1-ATPase | STMV | 20STMV |
+|---|--:|--:|--:|--:|--:|
+| 1, 24 (8) | 1.00× | 1.00× | 1.00× | 1.00× | 1.00× |
+| 2, 24 (8) | 0.84× (42%, 1 run) | 0.81× (41%, 2 runs) | 1.45× (72%, 4 runs) | **2.01×** (101%) | **1.97×** (99%) |
+| 2, 48 (4) | **1.08×** (54%, 1 run) | **1.06×** (53%, 1 run) | **1.65×** (82%) | 1.74× (87%) | 1.71× (86%) |
+| 4, 24 (8) | — | — | 1.71× (43%, 5 runs) † | 3.15× (79%) † | **3.87×** (97%) |
+| 4, 48 (4) | — | — | **2.44×** (61%) | **3.29×** (82%) | 3.32× (83%) |
+| 8, 24 (8) | — | — | 1.49× (19%) † | 4.16× (52%) † | **7.45×** (93%, 5 runs) |
+| 8, 48 (4) | — | — | **2.30×** (29%) † | **5.34×** (67%) | 6.44× (80%) |
+
+`hpc6a.48xlarge`, with 96 cores per node:
+
+| Nodes, processes per node (cores each) | DHFR | ApoA1 | F1-ATPase | STMV | 20STMV |
+|---|--:|--:|--:|--:|--:|
+| 1, 12 (8) | 0.57× | 0.25× | 0.26× | 0.30× | 0.22× |
+| 2, 12 (8) | 0.51× (44%, 1 run) | **0.49×** (96%) | **0.51×** (100%) | **0.61×** (100%) | **0.61×** (142%) |
+| 2, 24 (4) | **0.55×** (48%, 2 runs) | 0.43× (84%) | 0.44× (86%) | 0.53× (87%) | 0.53× (123%) |
+| 4, 12 (8) | — | — | **0.94×** (91%, 4 runs) | **1.23×** (101%) | **1.23×** (143%) |
+| 4, 24 (4) | — | — | 0.88× (85%) | 1.08× (89%) † | 1.05× (123%) |
+| 8, 12 (8) | — | — | 1.42× (69%, 5 runs) † | **2.12×** (87%) | **2.43×** (141%) |
+| 8, 24 (4) | — | — | **1.52×** (74%) | 2.03× (84%) | 2.12× (123%) |
+| 16, 12 (8) | — | — | — | **3.67×** (75%) | **4.89×** (142%) |
+| 16, 24 (4) | — | — | — | 3.66× (75%) | 4.26× (124%) |
+
+On `hpc6a.48xlarge`, 20STMV ran at 141% to 143% parallel efficiency on 2 to 16 nodes at 8 cores per process: one node
+ran it slower per node than every larger count. The runs do not show why.
+
+### AMD: processes per node on hpc8a.96xlarge
+
+![NAMD on one and two hpc8a.96xlarge nodes at each number of processes per node](../../Doc/img/NAMD/NAMD-AMD-ProcessesPerNode.png)
+
+The speed of each number of processes per node, on one node and on two, against one `hpc8a.96xlarge` at 24 processes per
+node of the same system. On two nodes the launcher sets its two EFA settings at 8 or fewer cores per process and leaves
+libfabric's defaults with more, as the second column says. With libfabric's defaults the time per step keeps falling for
+thousands of steps, so the 1,000-step result of those layouts understates a longer run (see "More than one node").
+
+One node:
+
+| Processes per node (cores each) | ApoA1 | F1-ATPase | STMV |
+|---|--:|--:|--:|
+| 1 (192) | 0.34× (2 runs) | 0.76× (2 runs) | 0.90× (2 runs) |
+| 2 (96) | 0.38× (2 runs) | 0.57× (2 runs) | 0.86× (1 run) |
+| 4 (48) | 0.50× (2 runs) | 0.85× (2 runs) | 1.05× (2 runs) |
+| 8 (24) | 0.67× (2 runs) | 0.98× (2 runs) | 1.07× (1 run) |
+| 12 (16) | 0.81× (2 runs) | 1.02× | 1.05× (2 runs) |
+| 24 (8) | 1.00× | 1.00× | 1.00× |
+
+Two nodes:
+
+| Processes per node (cores each) | EFA settings | ApoA1 | F1-ATPase | STMV |
+|---|---|--:|--:|--:|
+| 1 (192) | libfabric's defaults | 0.05× (2 runs) | 0.12× † | 0.26× (2 runs) |
+| 2 (96) | libfabric's defaults | 0.07× (1 run) | 0.19× † | 0.36× (1 run) |
+| 4 (48) | libfabric's defaults | 0.07× (1 run) | 0.21× (2 runs) | 0.46× (1 run) |
+| 8 (24) | libfabric's defaults | 0.09× (2 runs) | 0.31× (1 run) | 0.55× (1 run) |
+| 12 (16) | libfabric's defaults | 0.09× (1 run) | 0.31× (2 runs) | 0.69× (1 run) |
+| 24 (8) | the two settings | 0.94× (1 run) | 1.56× | 2.03× |
+| 48 (4) | the two settings | 1.18× (1 run) | 1.78× | 1.83× |
+
+On one node, 4 to 12 processes ran STMV at 1.05× to 1.07× the rate of 24 (1 or 2 runs each), while ApoA1 ran fastest at
+24 processes per node. On two nodes, 24 and 48 processes per node ran every system faster than any layout with more than
+8 cores per process.
+
+### AMD: one process below a full node
+
+With one process per node, its `PPN` worker threads and its communication thread on one of the flexible-cores counts
+(see "Cores per node on hpc8a.96xlarge and hpc7a.96xlarge"), against one `hpc7a.96xlarge` at 24 processes per node of
+the same system. The last row is the full node as 24 processes of 8 cores:
+
+| Cores per node (worker threads) | `hpc8a.96xlarge`: ApoA1 | `hpc8a.96xlarge`: F1-ATPase | `hpc8a.96xlarge`: STMV | `hpc7a.96xlarge`: ApoA1 | `hpc7a.96xlarge`: F1-ATPase | `hpc7a.96xlarge`: STMV |
+|---|--:|--:|--:|--:|--:|--:|
+| 24 (23) | 0.29× (4 runs) | 0.28× | 0.35× (4 runs) | 0.17× (4 runs) | 0.17× | 0.18× |
+| 48 (47) | 0.54× | 0.54× | 0.68× | 0.33× | 0.33× | 0.36× |
+| 72 (71) | 0.72× | 0.74× | 0.93× | 0.47× (4 runs) | 0.49× (4 runs) | 0.52× |
+| 96 (95) | 0.89× | 0.92× | 1.12× | 0.60× | 0.61× (4 runs) | 0.67× (4 runs) |
+| 120 (119) | 0.59× | 1.05× | 1.25× | 0.41× (4 runs) | 0.74× (4 runs) | 0.80× (4 runs) |
+| 144 (143) | 0.58× | 1.17× | 1.36× | 0.40× (6 runs) † | 0.85× (4 runs) | 0.91× (4 runs) |
+| 168 (167) | 0.54× † | 1.07× † | 1.47× | 0.42× | 0.84× † | 1.01× |
+| 192 (191) | 0.53× (2 runs) | 1.14× (2 runs) | 1.53× (2 runs) | — | — | 1.06× (2 runs) |
+| 192, as 24 processes of 8 cores (7 each) | 1.53× | 1.49× | 1.69× | 1.00× | 1.00× | 1.00× |
+
+**Key takeaways for the AMD types:**
+
+- `hpc8a.96xlarge` ran every system fastest of the three types, at 1.36× to 1.71× the rate of one `hpc7a.96xlarge` on
+  one node, and at every node count measured. `hpc6a.48xlarge` ran them at 0.22× to 0.57× on one node.
+- On `hpc8a.96xlarge` and `hpc7a.96xlarge`, a second node ran DHFR at 1.08× to 1.31× and ApoA1 at 1.06× to 1.18× the
+  rate of one node (54% to 66% and 53% to 59% parallel efficiency). F1-ATPase kept 82% to 89% on 2 nodes, 61% to 75% on
+  4 and 29% to 39% on 8; STMV 67% to 72% on 8 and 20STMV 91% to 93% on 8.
+- On `hpc6a.48xlarge`, ApoA1 kept 96% parallel efficiency on 2 nodes, F1-ATPase 74% on 8 and STMV 75% on 16.
+- 4 cores per process ran the systems up to F1-ATPase's size faster on more than one node of `hpc8a.96xlarge` and
+  `hpc7a.96xlarge`, and STMV from 4 nodes; 8 cores ran 20STMV faster everywhere.
+- With one process per node, more cores slowed ApoA1 beyond 96 cores and F1-ATPase beyond 144, on both 192-core types;
+  24 processes of 8 cores ran both faster than one process at any count.
+- F1-ATPase on 4 and 8 nodes of `hpc8a.96xlarge` and `hpc7a.96xlarge` varied the most from run to run, by up to 37%.
+
+### Intel: one node
+
+![NAMD on one node of three Intel instance types](../../Doc/img/NAMD/NAMD-Intel-SingleNode.png)
+
+Relative performance on one node, at 8 cores per process (1 node `c8i.96xlarge` = 1.00×):
+
+| Benchmark (atoms) | `c8i.96xlarge` | `r8i.96xlarge` | `hpc6id.32xlarge` |
+|---|--:|--:|--:|
+| DHFR (23,558) | 1.00× † | 1.00× | 0.50× † |
+| ApoA1 (92,224) | 1.00× | 1.00× † | 0.26× |
+| F1-ATPase (327,506) | 1.00× | 1.01× | 0.27× |
+| STMV (1,066,628) | 1.00× | 1.00× | 0.28× |
+| 20STMV (21,332,560) | 1.00× | 0.98× | 0.22× |
+
+With `+notiles`, STMV ran on one `c8i.96xlarge` at 0.53× the rate with the kernels on, so the kernels ran it 1.89 times
+as fast (3 runs each, 24 processes per node).
+
+### Intel: more than one node
+
+![NAMD on more than one node of three Intel instance types](../../Doc/img/NAMD/NAMD-Intel-Scaling.png)
+
+Relative performance (1 node `c8i.96xlarge` = 1.00×) and, in brackets, parallel efficiency, at each node count with 8
+and with 4 cores per process; in **bold**, the faster of the two.
+
+`c8i.96xlarge`:
+
+| Nodes, processes per node (cores each) | DHFR | ApoA1 | F1-ATPase | STMV | 20STMV |
+|---|--:|--:|--:|--:|--:|
+| 1, 24 (8) | 1.00× † | 1.00× | 1.00× | 1.00× | 1.00× |
+| 2, 24 (8) | 0.83× (42%, 1 run) | 0.66× (33%, 2 runs) | 1.06× (53%) † | **1.74×** (87%) † | **1.99×** (100%, 4 runs) |
+| 2, 48 (4) | **1.18×** (59%, 1 run) | **0.89×** (44%) † | **1.54×** (77%) | 1.69× (85%) | 1.73× (86%) |
+| 4, 24 (8) | — | — | 1.44× (36%, 2 runs) | 2.16× (54%, 4 runs) | **3.88×** (97%, 4 runs) |
+| 4, 48 (4) | — | — | **2.32×** (58%, 2 runs) | **2.81×** (70%) † | 3.36× (84%) |
+
+`r8i.96xlarge`:
+
+| Nodes, processes per node (cores each) | DHFR | ApoA1 | F1-ATPase | STMV | 20STMV |
+|---|--:|--:|--:|--:|--:|
+| 1, 24 (8) | 1.00× | 1.00× † | 1.01× | 1.00× | 0.98× |
+| 2, 24 (8) | — | — | — | 1.59× (79%) | **1.95×** (100%) |
+| 2, 48 (4) | — | — | — | **1.71×** (85%) | 1.69× (86%) |
+
+`hpc6id.32xlarge`, with 64 cores per node:
+
+| Nodes, processes per node (cores each) | DHFR | ApoA1 | F1-ATPase | STMV | 20STMV |
+|---|--:|--:|--:|--:|--:|
+| 1, 8 (8) | 0.50× † | 0.26× | 0.27× | 0.28× | 0.22× |
+| 2, 8 (8) | 0.35× (35%, 2 runs) † | **0.42×** (79%, 4 runs) † | **0.47×** (86%) | **0.53×** (93%) | **0.43×** (101%) |
+| 2, 16 (4) | **0.55×** (55%, 2 runs) | 0.38× (73%) | 0.44× (82%) | 0.47× (83%) | 0.37× (86%) |
+| 4, 8 (8) | — | — | 0.65× (60%) | 0.81× (71%) | **1.12×** (130%) |
+| 4, 16 (4) | — | — | **0.77×** (71%) | **0.88×** (77%) | 0.96× (112%) |
+| 8, 8 (8) | — | — | 0.92× (42%, 2 runs) | 1.48× (65%) † | **2.18×** (127%) † |
+| 8, 16 (4) | — | — | **1.28×** (59%, 2 runs) | **1.64×** (72%) | 1.90× (110%) |
+| 16, 8 (8) | — | — | — | 1.95× (43%, 2 runs) | **4.19×** (122%) |
+| 16, 16 (4) | — | — | — | **2.61×** (57%, 2 runs) | 3.65× (106%) |
+
+On `hpc6id.32xlarge`, 20STMV ran at 122% to 130% parallel efficiency on 4 to 16 nodes at 8 cores per process. The runs
+do not show why.
+
+### Intel: processes per node on c8i.96xlarge
+
+![NAMD on one and two c8i.96xlarge nodes at each number of processes per node](../../Doc/img/NAMD/NAMD-Intel-ProcessesPerNode.png)
+
+The speed of each number of processes per node, on one node and on two, against one `c8i.96xlarge` at 24 processes per
+node of the same system, with the EFA settings as the launcher chooses them (see the AMD section above).
+
+One node:
+
+| Processes per node (cores each) | ApoA1 | F1-ATPase | STMV |
+|---|--:|--:|--:|
+| 1 (192) | 0.15× (1 run) | 0.17× (1 run) | 0.17× (2 runs) † |
+| 6 (32) | 0.12× (1 run) | 0.21× (1 run) | 0.68× (2 runs) |
+| 24 (8) | 1.00× | 1.00× | 1.00× |
+
+Two nodes:
+
+| Processes per node (cores each) | EFA settings | ApoA1 | F1-ATPase | STMV |
+|---|---|--:|--:|--:|
+| 1 (192) | libfabric's defaults | 0.02× (2 runs) † | 0.02× (2 runs) | 0.02× (2 runs) † |
+| 2 (96) | libfabric's defaults | 0.02× (1 run) | 0.03× (1 run) | 0.04× (2 runs) † |
+| 6 (32) | libfabric's defaults | 0.05× (1 run) | 0.09× (1 run) | 0.15× (1 run) |
+| 12 (16) | libfabric's defaults | 0.09× (1 run) | 0.39× (1 run) | 0.70× (1 run) |
+| 24 (8) | the two settings | 0.66× (2 runs) | 1.06× † | 1.74× † |
+| 48 (4) | the two settings | 0.89× † | 1.54× | 1.69× |
+
+**Key takeaways for the Intel types:**
+
+- `r8i.96xlarge` ran every system at 0.98× to 1.01× the rate of one `c8i.96xlarge` on one node, and `hpc6id.32xlarge` at
+  0.22× to 0.50×.
+- One process per node ran each system measured that way at 0.15× to 0.17× the rate of 24 processes of 8 cores on one
+  `c8i.96xlarge` or `r8i.96xlarge`: set `PROCS_PER_NODE` on these types, on one node too.
+- On `c8i.96xlarge`, a second node ran DHFR at 1.18× the rate of one node, and ApoA1 at 0.89×, slower than one.
+  F1-ATPase kept 77% parallel efficiency on 2 nodes and 58% on 4, STMV 87% on 2 and 70% on 4, and 20STMV 97% on 4.
+- On `hpc6id.32xlarge`, STMV kept 72% parallel efficiency on 8 nodes and 57% on 16, and F1-ATPase 71% on 4.
 
 ## Metrics
 
@@ -403,3 +713,4 @@ made with other layouts or kernels stay apart.
 | [`dynamodb/record-benchmark.sh`](dynamodb/record-benchmark.sh) | Records one run in the shared AI-Powered HPC benchmark dataset (see "Contribute your results") |
 | [`dynamodb/README.md`](dynamodb/README.md) | How to run the recorder by hand |
 | [`tests/test_namd_launcher.py`](../../tests/test_namd_launcher.py), [`tests/test_namd_build.py`](../../tests/test_namd_build.py), [`tests/test_namd_properties.py`](../../tests/test_namd_properties.py), [`tests/test_namd_recorder.py`](../../tests/test_namd_recorder.py) | Tests of the two scripts and the recorder, with stubs only: no NAMD, MPI, Slurm or AWS needed |
+| [`Doc/img/NAMD/generate_charts.py`](../../Doc/img/NAMD/generate_charts.py) | Draws the charts of "Performance" from the relative values and run counts it holds (matplotlib) |
