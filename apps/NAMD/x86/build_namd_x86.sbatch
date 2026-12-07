@@ -45,7 +45,9 @@
 #   TARGET_CPU     hpc8a | hpc7a | m8a | c8i | r8i | hpc6id | hpc6a (default hpc8a)
 #   COMPILE_CORES  parallel build threads (default 48)
 #   NAMD_SRC       staged source tarball (default ${BASE_DIR}/src/NAMD_${NAMD_VERSION}_Source.tar.gz)
-#   NAMD_SRC_URL   optional URL to fetch the source tarball from a mirror
+#   NAMD_SRC_URL   optional URL to fetch the source tarball from a mirror. The
+#                  log names the variable, never its value, which can hold a
+#                  credential (user:password@, a presigned URL's signature)
 #   FFTW_VERSION   FFTW release (default 3.3.10)
 #   FFTW_SHA256    the FFTW tarball's SHA-256 (default: FFTW's published one for
 #                  3.3.10; none for another version, which then only prints it)
@@ -115,9 +117,9 @@ STAGE="source"
 mkdir -p "${BASE_DIR}/src"
 if [ ! -f "${NAMD_SRC}" ]; then
     if [ -n "${NAMD_SRC_URL}" ]; then
-        log "fetching NAMD source from mirror ${NAMD_SRC_URL}"
+        log "fetching NAMD source from the mirror NAMD_SRC_URL names"
         curl -fsSL --max-time 600 --retry 3 -o "${NAMD_SRC}" "${NAMD_SRC_URL}" \
-            || fail "failed to download NAMD source from ${NAMD_SRC_URL}"
+            || fail "failed to download NAMD source from the mirror NAMD_SRC_URL names"
     else
         cat >&2 <<EOF
 ERROR: NAMD source tarball not found at ${NAMD_SRC}

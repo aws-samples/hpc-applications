@@ -3,6 +3,7 @@
 These tests pin:
 - the checks before anything is built: the licence-gated source must be staged (or NAMD_SRC_URL name a mirror), an
   existing install is never overwritten, and TARGET_CPU must be one of the seven targets;
+- the mirror's URL, which can hold a credential, is passed to curl and never printed, on a download or a failure;
 - each target's flags: its -march and -mtune for Charm++'s build and for NAMD's ./config --cxx-opts and --cc-opts,
   with the options of its NAMD arch file (Linux-AVX512-g++ for the AVX-512 targets, Linux-x86_64-g++ for hpc6a), and
   its install directory, BASE_DIR/x86_64/<version>-<target>/;
@@ -47,6 +48,12 @@ FFTW_URL = "https://www.fftw.org/fftw-3.3.10.tar.gz"
 # The SHA-256 FFTW publishes for its 3.3.10 tarball, which the synthetic tarball does not have.
 FFTW_3_3_10_SHA256 = "56c932549852cddcfafdab3820b0200c7742675be92179e59e6215b340e26467"
 MIRROR_URL = "https://mirror.example.com/NAMD_3.0.2_Source.tar.gz"
+# A mirror URL that holds credentials, all synthetic: a user name and password, and a presigned URL's signature and
+# session token in its query string.
+URL_SECRETS = ("synthetic-user", "SYNTHETIC-PASSWORD-7777", "SYNTHETIC-SIGNATURE-8888", "SYNTHETIC-SESSION-TOKEN-9999")
+CREDENTIAL_MIRROR_URL = ("https://synthetic-user:SYNTHETIC-PASSWORD-7777@mirror.example.com/namd/"
+                         "NAMD_3.0.2_Source.tar.gz?X-Amz-Signature=SYNTHETIC-SIGNATURE-8888"
+                         "&X-Amz-Security-Token=SYNTHETIC-SESSION-TOKEN-9999")
 # Host commands the script must not find: the stubs stand in for some of them, and it runs none of the others.
 HIDDEN = frozenset({"curl", "sudo", "dnf", "make", "mpicxx", "mpicc", "mpirun", "mpiexec", "module", "srun", "sbatch",
                     "scontrol", "squeue", "sinfo", "ssh", "aws"})
@@ -55,7 +62,8 @@ SUDO_STUB = r"""#!/bin/bash
 printf '%s\n' "$*" >> "${STATE}/sudo.log"
 """
 # curl: logs its arguments; copies the synthetic FFTW tarball for fftw.org's URL and the synthetic NAMD source for
-# the mirror's, to the -o path. Anything else: exit 22.
+# the mirror's (STUB_MIRROR_URL, whose file name is its last path segment without the query string), to the -o path.
+# Anything else: exit 22.
 CURL_STUB = r"""#!/bin/bash
 printf '%s\n' "$*" >> "${STATE}/curl.log"
 url="" out="" prev=""
@@ -66,7 +74,7 @@ for a in "$@"; do
 done
 case "${url}" in
     https://www.fftw.org/fftw-*.tar.gz) src="${STUB_SRC}/${url##*/}" ;;
-    "${STUB_MIRROR_URL}") src="${STUB_SRC}/mirror/${url##*/}" ;;
+    "${STUB_MIRROR_URL}") name="${url##*/}"; src="${STUB_SRC}/mirror/${name%%\?*}" ;;
     *) exit 22 ;;
 esac
 [ -n "${out}" ] && [ -f "${src}" ] || exit 22
@@ -260,6 +268,31 @@ def test_a_missing_source_is_fetched_from_namd_src_url(tmp_path, host_tools):
     b = built(build(tmp_path, host_tools, staged_source=False, env={"NAMD_SRC_URL": MIRROR_URL}))
     assert any(line.endswith(MIRROR_URL) for line in b.log("curl.log")), b.log("curl.log")
     assert (b.install / "bin" / "namd3").exists()
+
+
+def assert_url_not_printed(b: Build) -> None:
+    """Neither the mirror's URL nor any credential in it is in what the job printed."""
+    output = b.proc.stdout + b.proc.stderr
+    assert "mirror.example.com" not in output, "the job printed the mirror's URL"
+    for secret in URL_SECRETS:
+        assert secret not in output, "the job printed a credential of the mirror's URL"
+
+
+def test_the_build_log_names_namd_src_url_and_never_prints_its_value(tmp_path, host_tools):
+    b = built(build(tmp_path, host_tools, staged_source=False,
+                    env={"NAMD_SRC_URL": CREDENTIAL_MIRROR_URL, "STUB_MIRROR_URL": CREDENTIAL_MIRROR_URL}))
+    assert any(line.endswith(CREDENTIAL_MIRROR_URL) for line in b.log("curl.log")), "curl did not get the mirror's URL"
+    assert (b.install / "bin" / "namd3").exists()
+    assert "fetching NAMD source from the mirror NAMD_SRC_URL names" in b.proc.stdout
+    assert_url_not_printed(b)
+
+
+def test_a_failed_mirror_download_stops_the_build_and_never_prints_the_url(tmp_path, host_tools):
+    b = build(tmp_path, host_tools, staged_source=False, env={"NAMD_SRC_URL": CREDENTIAL_MIRROR_URL})
+    assert_nothing_built(b)
+    assert "failed to download NAMD source from the mirror NAMD_SRC_URL names" in b.proc.stderr
+    assert not (b.base / "x86_64").exists()
+    assert_url_not_printed(b)
 
 
 def test_an_existing_install_is_never_overwritten(tmp_path, host_tools):
