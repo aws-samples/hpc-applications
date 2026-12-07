@@ -53,11 +53,10 @@ Resources:
             Version: 2012-10-17
             Statement:
               - Action:
-                  - logs:CreateLogGroup
                   - logs:CreateLogStream
                   - logs:PutLogEvents
                 Effect: Allow
-                Resource: '*'
+                Resource: !GetAtt PrepLambdaLogGroup.Arn
         - PolicyName: DescribeDirectory
           PolicyDocument:
             Version: 2012-10-17
@@ -66,6 +65,14 @@ Resources:
                 Action:
                   - ds:DescribeDirectories
                 Resource: '*'
+
+  # PrepLambda logs here: events are kept 30 days, and the group is deleted with the stack.
+  # Its role may write only to this group, so at stack deletion the role goes before the group
+  # and nothing can make the group again.
+  PrepLambdaLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      RetentionInDays: 30
 
   PrepLambda:
     Type: AWS::Lambda::Function
@@ -78,6 +85,8 @@ Resources:
       Timeout: 300
       TracingConfig:
         Mode: Active
+      LoggingConfig:
+        LogGroup: !Ref PrepLambdaLogGroup
       Code:
         ZipFile: |
           import time
@@ -315,11 +324,10 @@ Resources:
             Version: 2012-10-17
             Statement:
               - Action:
-                  - logs:CreateLogGroup
                   - logs:CreateLogStream
                   - logs:PutLogEvents
                 Effect: Allow
-                Resource: '*'
+                Resource: !GetAtt PostLambdaLogGroup.Arn
         - PolicyName: ResetPassword
           PolicyDocument:
             Version: 2012-10-17
@@ -349,6 +357,14 @@ Resources:
                   - secretsmanager:PutSecretValue
                 Resource: !Ref ReadOnlyPasswordSecret
 
+  # PostLambda logs here: events are kept 30 days, and the group is deleted with the stack.
+  # Its role may write only to this group, so at stack deletion the role goes before the group
+  # and nothing can make the group again.
+  PostLambdaLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      RetentionInDays: 30
+
   PostLambda:
     Type: AWS::Lambda::Function
     Properties:
@@ -360,6 +376,8 @@ Resources:
       Timeout: 300
       TracingConfig:
         Mode: Active
+      LoggingConfig:
+        LogGroup: !Ref PostLambdaLogGroup
       Code:
         ZipFile: |
           import time
@@ -543,11 +561,10 @@ Resources:
             Version: 2012-10-17
             Statement:
               - Action:
-                  - logs:CreateLogGroup
                   - logs:CreateLogStream
                   - logs:PutLogEvents
                 Effect: Allow
-                Resource: '*'
+                Resource: !GetAtt DomainCertificateSetupLambdaLogGroup.Arn
         - PolicyName: ManageDomainCertificate
           PolicyDocument:
             Version: 2012-10-17
@@ -567,6 +584,14 @@ Resources:
                   - !Ref DomainCertificateSecret
                   - !Ref DomainPrivateKeySecret
 
+  # DomainCertificateSetupLambda logs here: events are kept 30 days, and the group is deleted with the stack.
+  # Its role may write only to this group, so at stack deletion the role goes before the group
+  # and nothing can make the group again.
+  DomainCertificateSetupLambdaLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      RetentionInDays: 30
+
   DomainCertificateSetupLambda:
     Type: AWS::Lambda::Function
     Properties:
@@ -578,6 +603,8 @@ Resources:
       Timeout: 300
       TracingConfig:
         Mode: Active
+      LoggingConfig:
+        LogGroup: !Ref DomainCertificateSetupLambdaLogGroup
       Code:
         ZipFile: |
           import time
@@ -667,11 +694,10 @@ Resources:
             Version: 2012-10-17
             Statement:
               - Action:
-                  - logs:CreateLogGroup
                   - logs:CreateLogStream
                   - logs:PutLogEvents
                 Effect: Allow
-                Resource: '*'
+                Resource: !GetAtt CleanupLambdaLogGroup.Arn
         - PolicyName: DeleteDomainCertificate
           PolicyDocument:
             Version: 2012-10-17
@@ -680,6 +706,14 @@ Resources:
                 Action:
                   - acm:DeleteCertificate
                 Resource: !GetAtt DomainCertificateSetup.DomainCertificateArn
+
+  # CleanupLambda logs here: events are kept 30 days, and the group is deleted with the stack.
+  # Its role may write only to this group, so at stack deletion the role goes before the group
+  # and nothing can make the group again.
+  CleanupLambdaLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      RetentionInDays: 30
 
   CleanupLambda:
     Type: AWS::Lambda::Function
@@ -692,6 +726,8 @@ Resources:
       Timeout: 900
       TracingConfig:
         Mode: Active
+      LoggingConfig:
+        LogGroup: !Ref CleanupLambdaLogGroup
       Code:
         ZipFile: |
           import time
