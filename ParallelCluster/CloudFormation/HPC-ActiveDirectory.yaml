@@ -380,17 +380,19 @@ Resources:
               alnum = string.ascii_uppercase + string.ascii_lowercase + string.digits
               return ''.join(random.choice(alnum) for _ in range(16))
 
-          def redact_keys(event: dict, redactions: set):
-              ret = {}
-              for k in event.keys():
-                  if k in redactions:
-                      ret[k] = "[REDACTED]"
-                  else:
-                      ret[k] = redact_keys(event[k], redactions) if type(event[k]) is dict else event[k]  # handle nesting
-              return ret
+          def redact_passwords(value):
+              # A copy of value in which every key whose name contains "password", in any case, maps to
+              # "[REDACTED]", at any depth of nested dicts and lists: the event carries the password as
+              # AdminPassword, ReadOnlyPassword and UserPassword, in ResourceProperties and, on an update,
+              # in OldResourceProperties.
+              if isinstance(value, dict):
+                  return {k: "[REDACTED]" if "password" in k.lower() else redact_passwords(v) for k, v in value.items()}
+              if isinstance(value, list):
+                  return [redact_passwords(v) for v in value]
+              return value
 
           def handler(event, context):
-              print(redact_keys(event, {"AdminPassword"}))
+              print(redact_passwords(event))
               print('boto version {}'.format(boto3.__version__))
 
               directory_id = event['ResourceProperties']['DirectoryId']
