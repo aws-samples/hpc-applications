@@ -19,30 +19,32 @@ against one node of the same vendor (see [Performance](#performance)):
   default, one process per node, ran ApoA1 and F1-ATPase slower on every type measured that way, and STMV slower or
   faster depending on the type:
   - AMD: on one `hpc8a.96xlarge`, one process ran ApoA1 at 0.34×, F1-ATPase at 0.76× and STMV at 0.90× the rate of 24
-    processes of 8 cores. On one `hpc7a.96xlarge` and one `hpc6a.48xlarge`, it ran STMV at 1.06× and 1.08× the rate of 8
-    cores per process.
+    processes of 8 cores (2 runs each). On one `hpc7a.96xlarge` and one `hpc6a.48xlarge`, it ran STMV at 1.06× and
+    1.08× the rate of 8 cores per process (2 runs each).
   - Intel: on one `c8i.96xlarge` or `r8i.96xlarge`, one process ran each system measured that way at 0.15× to 0.17× the
-    rate of 24 processes of 8 cores. On one `hpc6id.32xlarge`, it ran STMV at 1.10× the rate of 8 processes of 8 cores.
+    rate of 24 processes of 8 cores (1 run each of ApoA1 and F1-ATPase on `c8i.96xlarge`, and 2 of STMV on each type).
+    On one `hpc6id.32xlarge`, it ran STMV at 1.10× the rate of 8 processes of 8 cores (2 runs).
   - On two nodes, one process per node was slower still (see [AMD: processes per
     node](#amd-processes-per-node-on-hpc8a96xlarge) and [Intel: processes per
     node](#intel-processes-per-node-on-c8i96xlarge)).
 - **Cores per process on more than one node.** Measure both 8 and 4 for your system and node count. 8 cores per process
   ran 20STMV faster at every node count of every type measured (4 cores ran it at 0.85× to 0.91× that rate). Otherwise:
   - AMD: on `hpc8a.96xlarge` and `hpc7a.96xlarge`, 4 cores per process ran DHFR and ApoA1 faster on 2 nodes, F1-ATPase
-    on 2 to 8 and STMV on 4 and 8; 8 cores ran STMV faster on 2 nodes. On `hpc6a.48xlarge`, 8 cores ran every system but
-    DHFR faster on 2 nodes, and STMV on 2 to 8.
+    on 2 to 8 and STMV on 4 and 8 (on 4 `hpc7a.96xlarge` nodes, by less than the spread of the 8-core runs); 8 cores ran
+    STMV faster on 2 nodes. On `hpc6a.48xlarge`, 8 cores ran every system but DHFR faster on 2 nodes, and STMV on 2 to
+    8; on 16 nodes the two tied.
   - Intel: on `c8i.96xlarge`, 4 cores per process ran DHFR and ApoA1 faster on 2 nodes, F1-ATPase on 2 and 4, and STMV
-    on 4; 8 cores ran STMV faster on 2 nodes. On `r8i.96xlarge`, 4 cores ran STMV faster on 2 nodes. On
-    `hpc6id.32xlarge`, 8 cores ran every system but DHFR faster on 2 nodes, and 4 cores ran F1-ATPase and STMV faster on
-    4 or more.
+    on 4; on 2 nodes, 8 cores ran STMV faster by less than the spread of their runs. On `r8i.96xlarge`, 4 cores ran STMV
+    faster on 2 nodes. On `hpc6id.32xlarge`, 8 cores ran every system but DHFR faster on 2 nodes (ApoA1 by less than the
+    spread of the 8-core runs), and 4 cores ran F1-ATPase and STMV faster on 4 or more.
 - **Node count.** Small systems gain little from a second node; large ones keep scaling:
   - AMD: on `hpc8a.96xlarge` and `hpc7a.96xlarge`, 2 nodes ran DHFR at 1.08× to 1.31× and ApoA1 at 1.06× to 1.18× the
-    rate of one node of the same type. F1-ATPase kept 82% to 89% parallel efficiency on 2 nodes and 61% to 75% on 4,
-    STMV 67% to 72% on 8, and 20STMV 91% to 93% on 8. On `hpc6a.48xlarge`, with 96 cores per node, ApoA1 kept 96% on 2
-    nodes, F1-ATPase 74% on 8 and STMV 75% on 16.
-  - Intel: on `c8i.96xlarge`, 2 nodes ran DHFR at 1.18× the rate of one node, and ApoA1 at 0.89×, slower than one.
-    F1-ATPase kept 77% parallel efficiency on 2 nodes, STMV 70% on 4 and 20STMV 97% on 4. On `hpc6id.32xlarge`, with 64
-    cores per node, STMV kept 72% on 8 nodes and 57% on 16.
+    rate of one node of the same type (1 run each on 2 nodes, 3 for DHFR on `hpc8a.96xlarge`). F1-ATPase kept 82% to
+    89% parallel efficiency on 2 nodes and 61% to 75% on 4, STMV 67% to 72% on 8, and 20STMV 91% to 93% on 8. On
+    `hpc6a.48xlarge`, with 96 cores per node, ApoA1 kept 96% on 2 nodes, F1-ATPase 74% on 8 and STMV 75% on 16.
+  - Intel: on `c8i.96xlarge`, 2 nodes ran DHFR at 1.18× the rate of one node (1 run), and ApoA1 at 0.89× (3 runs, from
+    0.80× to 1.01×). F1-ATPase kept 77% parallel efficiency on 2 nodes, STMV 70% on 4 and 20STMV 97% on 4. On
+    `hpc6id.32xlarge`, with 64 cores per node, STMV kept 72% on 8 nodes and 57% on 16.
 - **Instance type.**
   - AMD: on one node, `hpc8a.96xlarge` ran the five systems at 1.36× to 1.71× the rate of one `hpc7a.96xlarge`, and it
     was the fastest AMD type at every node count measured. `hpc6a.48xlarge`, with 96 cores and an AVX2 build, ran them
@@ -258,9 +260,11 @@ cores: 24 or 48 processes per node on hpc8a.96xlarge, hpc7a.96xlarge, m8a.48xlar
 and the instance type, so measure both for yours: [Performance](#performance) gives both for every system and type
 measured, the faster in bold. In those runs, 8 cores per process ran 20STMV faster at every node count. 4 cores ran DHFR
 and ApoA1 faster on 2 nodes, F1-ATPase at every node count measured, and STMV on 4 or more, of hpc8a.96xlarge,
-hpc7a.96xlarge and c8i.96xlarge. On hpc6a.48xlarge and hpc6id.32xlarge, 8 cores ran every system but DHFR faster on 2
-nodes. On two hpc8a.96xlarge nodes, `PROCS_PER_NODE=24` ran STMV fastest of the seven layouts of the tables below, on
-both of their bases.
+hpc7a.96xlarge and c8i.96xlarge (STMV on 4 hpc7a.96xlarge nodes by less than the spread of the 8-core runs). On
+hpc6a.48xlarge and hpc6id.32xlarge, 8 cores ran every system but DHFR faster on 2 nodes (ApoA1 on hpc6id.32xlarge by
+less than the spread of the 8-core runs). On two hpc8a.96xlarge nodes, `PROCS_PER_NODE=24` ran STMV fastest of the
+seven layouts of the tables below, on both of their bases: 48 processes per node, at 2.06× in the second table (against
+one node at 48), ran at 0.94× and 0.97× the rate of 24 on the same nodes (the third table's "Against 24" columns).
 
 **The EFA settings.** By default, libfabric's EFA provider registers the memory of each message larger than one
 packet with the EFA device as it sends it, through a cache that finds an earlier registration only when the new
@@ -358,8 +362,9 @@ values.
 - Other instance types and sizes get no list and no check.
 
 With one process below a full node, more cores are not always faster: on one hpc8a.96xlarge and one hpc7a.96xlarge,
-ApoA1 ran fastest at 96 cores and F1-ATPase at 144, and 24 processes of 8 cores on the full node ran both faster than
-one process at any count (see [AMD: one process below a full node](#amd-one-process-below-a-full-node)).
+ApoA1 ran fastest at 96 cores and F1-ATPase at 144 (on hpc7a.96xlarge, by less than the spread of the 168-core runs),
+and 24 processes of 8 cores on the full node ran both faster than one process at any count (see [AMD: one process
+below a full node](#amd-one-process-below-a-full-node)).
 
 ## Benchmark models
 
@@ -486,8 +491,11 @@ and with 4 cores per process; in **bold**, the faster of the two.
 | 4, 24 (4) | — | — | 0.88× (85%) | 1.08× (89%) † | 1.05× (123%) |
 | 8, 12 (8) | — | — | 1.42× (69%, 5 runs) † | **2.12×** (87%) | **2.43×** (141%) |
 | 8, 24 (4) | — | — | **1.52×** (74%) | 2.03× (84%) | 2.12× (123%) |
-| 16, 12 (8) | — | — | — | **3.67×** (75%) | **4.89×** (142%) |
+| 16, 12 (8) | — | — | — | 3.67× (75%) | **4.89×** (142%) |
 | 16, 24 (4) | — | — | — | 3.66× (75%) | 4.26× (124%) |
+
+On 16 `hpc6a.48xlarge` nodes, STMV ran at 3.67× with 8 cores per process and 3.66× with 4, a difference smaller than
+the spread of either point's runs: a tie, so neither is in bold.
 
 On `hpc6a.48xlarge`, 20STMV ran at 141% to 143% parallel efficiency on 2 to 16 nodes at 8 cores per process: one node
 ran it slower per node than every larger count. The runs do not show why.
@@ -551,13 +559,16 @@ the same system. The last row is the full node as 24 processes of 8 cores:
 - `hpc8a.96xlarge` ran every system fastest of the three types, at 1.36× to 1.71× the rate of one `hpc7a.96xlarge` on
   one node, and at every node count measured. `hpc6a.48xlarge` ran them at 0.22× to 0.57× on one node.
 - On `hpc8a.96xlarge` and `hpc7a.96xlarge`, a second node ran DHFR at 1.08× to 1.31× and ApoA1 at 1.06× to 1.18× the
-  rate of one node (54% to 66% and 53% to 59% parallel efficiency). F1-ATPase kept 82% to 89% on 2 nodes, 61% to 75% on
-  4 and 29% to 39% on 8; STMV 67% to 72% on 8 and 20STMV 91% to 93% on 8.
+  rate of one node (54% to 66% and 53% to 59% parallel efficiency; 1 run each on 2 nodes, 3 for DHFR on
+  `hpc8a.96xlarge`). F1-ATPase kept 82% to 89% on 2 nodes, 61% to 75% on 4 and 29% to 39% on 8; STMV 67% to 72% on 8
+  and 20STMV 91% to 93% on 8.
 - On `hpc6a.48xlarge`, ApoA1 kept 96% parallel efficiency on 2 nodes, F1-ATPase 74% on 8 and STMV 75% on 16.
 - 4 cores per process ran the systems up to F1-ATPase's size faster on more than one node of `hpc8a.96xlarge` and
-  `hpc7a.96xlarge`, and STMV from 4 nodes; 8 cores ran 20STMV faster everywhere.
-- With one process per node, more cores slowed ApoA1 beyond 96 cores and F1-ATPase beyond 144, on both 192-core types;
-  24 processes of 8 cores ran both faster than one process at any count.
+  `hpc7a.96xlarge`, and STMV from 4 nodes (on 4 `hpc7a.96xlarge` nodes, by less than the spread of the 8-core runs); 8
+  cores ran 20STMV faster everywhere.
+- With one process per node, more cores slowed ApoA1 beyond 96 cores on both 192-core types, and F1-ATPase beyond 144 on
+  `hpc8a.96xlarge` (on `hpc7a.96xlarge`, 144 and 168 cores differed by less than the spread of the 168-core runs); 24
+  processes of 8 cores ran both faster than one process at any count.
 - F1-ATPase on 4 and 8 nodes of `hpc8a.96xlarge` and `hpc7a.96xlarge` varied the most from run to run, by up to 37%.
 
 ### Intel: one node
@@ -649,9 +660,10 @@ Two nodes:
 
 - `r8i.96xlarge` ran every system at 0.98× to 1.01× the rate of one `c8i.96xlarge` on one node, and `hpc6id.32xlarge` at
   0.22× to 0.50×.
-- One process per node ran each system measured that way at 0.15× to 0.17× the rate of 24 processes of 8 cores on one
-  `c8i.96xlarge` or `r8i.96xlarge`: set `PROCS_PER_NODE` on these types, on one node too.
-- On `c8i.96xlarge`, a second node ran DHFR at 1.18× the rate of one node, and ApoA1 at 0.89×, slower than one.
+- One process per node ran each system measured that way at 0.15× to 0.17× the rate of 24 processes of 8 cores (1 or 2
+  runs each) on one `c8i.96xlarge` or `r8i.96xlarge`: give each process 8 cores on these types, on one node too.
+- On `c8i.96xlarge`, a second node ran DHFR at 1.18× the rate of one node (1 run), and ApoA1 at 0.89× (3 runs, from
+  0.80× to 1.01×).
   F1-ATPase kept 77% parallel efficiency on 2 nodes and 58% on 4, STMV 87% on 2 and 70% on 4, and 20STMV 97% on 4.
 - On `hpc6id.32xlarge`, STMV kept 72% parallel efficiency on 8 nodes and 57% on 16, and F1-ATPase 71% on 4.
 
