@@ -52,11 +52,11 @@ Upstream ships two Arm build targets: `linuxa64` (Arm Compiler for Linux / ArmFl
 Two `OMPI_VERSION` knobs are supported:
 
 - `OMPI_VERSION=4` (default) — builds against the system OpenMPI 4.1.7 at `/opt/amazon/openmpi`. Works cleanly on Graviton3E at full density (64 ranks/node). On Graviton4 at 192 ranks/node it hits an EFA endpoint exhaustion limit and fails to start.
-- `OMPI_VERSION=5` — builds against the system OpenMPI 5.0.9 at `/opt/amazon/openmpi5`. Handles full-density EFA on both platforms. **Use this for Graviton4.** It also performs well on Graviton3E.
+- `OMPI_VERSION=5` — builds against the system OpenMPI 5.0.9 at `/opt/amazon/openmpi5`. Handles full-density EFA on both platforms. **Use this for Graviton4.**
 
 ```bash
-# Graviton3E (hpc7g.16xlarge, 64 cores) — OpenMPI 4 is fine, OMPI 5 recommended
-OMPI_VERSION=5 sbatch -p hpc7g --ntasks-per-node=64 Arm/build_openradioss_arm.sbatch
+# Graviton3E (hpc7g.16xlarge, 64 cores) — OpenMPI 4 (the default)
+sbatch -p hpc7g --ntasks-per-node=64 Arm/build_openradioss_arm.sbatch
 
 # Graviton4 (m8g.48xlarge, 192 cores) — OpenMPI 5 required for 192 rpn
 OMPI_VERSION=5 sbatch -p m8g --ntasks-per-node=192 Arm/build_openradioss_arm.sbatch
