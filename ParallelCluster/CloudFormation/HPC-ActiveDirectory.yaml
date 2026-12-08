@@ -424,6 +424,30 @@ Resources:
     Properties:
       RetentionInDays: 30
 
+  # PostRole may not write to /aws/lambda/<PostLambda's name>, the log group that Lambda writes a function's logs
+  # to when the function names none, as PostLambda did in the versions of this template before it had
+  # PostLambdaLogGroup. In the rollback of a failed update of a stack made from one of them, CloudFormation can run
+  # that earlier code for Post's rollback request. The deny is a policy of its own, which Post depends on:
+  # CloudFormation deletes a resource that an update created only once the rollback has put the stack back, so the
+  # deny holds while the earlier code runs.
+  PostLambdaDefaultLogGroupDeny:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: DenyPostLambdaDefaultLogGroup
+      Roles:
+        - !Ref PostRole
+      PolicyDocument:
+        Version: 2012-10-17
+        Statement:
+          - Effect: Deny
+            Action:
+              - logs:CreateLogGroup
+              - logs:CreateLogStream
+              - logs:PutLogEvents
+            Resource:
+              - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${PostLambda}
+              - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${PostLambda}:*
+
   PostLambda:
     Type: AWS::Lambda::Function
     Properties:
@@ -606,6 +630,8 @@ Resources:
 
   Post:
     Type: Custom::PostLambda
+    DependsOn:
+      - PostLambdaDefaultLogGroupDeny
     Properties:
       ServiceToken: !GetAtt PostLambda.Arn
       AdminNodeInstanceId: !Ref AdDomainAdminNode
