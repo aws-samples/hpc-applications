@@ -206,7 +206,7 @@ Key takeaways:
 - The **1N c7gn point is not measured**: the 1N baseline is estimated as 2 × the 2N time (the same convention as the WRF Arm chart in this repo)
 - A single m8g node delivers **3.31×** the performance of a single (estimated) c7gn node — consistent with the 3× core-count ratio (192 vs 64) and the larger L2/L3 caches on Neoverse V2
 - At 4 nodes m8g reaches **10.41×** vs **3.83×** for c7gn (both relative to the estimated 1N c7gn baseline)
-- **c7gn scales near-linearly all the way to 8 nodes (6.65× at 8N, 512 ranks)**
+- **From 2N to 8N, c7gn runs at 83 % of linear scaling (6.65× at 8N, 512 ranks)**
 - **m8g 8N continues to improve over m8g 4N** (12.75× vs 10.41×)
 - A single m8g node outperforms roughly **3.3 c7gn nodes** for this workload — useful when the node count or the interconnect cost matters
 
