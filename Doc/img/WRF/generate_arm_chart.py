@@ -21,8 +21,8 @@ import numpy as np
 # ---------------------------------------------------------------------------
 # All runs: OpenMPI 5 over EFA, GCC 14 build via Spack, WRF 4.6.1 dm+sm,
 # OMP_NUM_THREADS=1 (pure MPI), 64 cores/node on hpc7g, 192 cores/node on m8g.
-# Graviton4 4N 12km is not plotted — the 425x300 grid cannot decompose cleanly
-# at >= 512 ranks (minimum 10 cells/rank/direction constraint).
+# Graviton4 4N 12km is not plotted: WRF's default split of 768 ranks, 24 x 32,
+# leaves 9 cells per rank in y on the 425x300 grid, under WRF's minimum of 10.
 
 nodes_12km_g3   = np.array([1, 2, 4])
 speedup_12km_g3 = np.array([1.0000, 1.7511, 2.5522])

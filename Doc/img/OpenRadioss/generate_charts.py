@@ -8,7 +8,7 @@ Generate the OpenRadioss performance charts:
    Speedup normalised to 1 node c7gn, which is not measured: it is estimated
    as 2 x the 2N time.
 
-Benchmark: Ford Taurus (10M cells, SIM_TIME=0.01 = 50,253 cycles)
+Benchmark: Ford Taurus (10M cells, SIM_TIME=0.01 = 50,257 cycles)
 Metric: Radioss engine ELAPSED TIME, mean of 3 replicas (8N m8g: 1).
 
 Usage:
@@ -27,16 +27,17 @@ import numpy as np
 # decimals are the fewest with which the charts come out pixel for pixel as
 # when they were computed from the runs' times.
 # ---------------------------------------------------------------------------
-# All runs: 3 replicas each (8N m8g: 1), mean reported. CV = coefficient of
-# variation.
+# All runs: 3 replicas each (8N m8g: 1), mean reported.
 # x86: GCC 11.5 + OpenMPI 4.1.7 + EFA, -march=x86-64-v4 -mtune=znver4
-# Arm: GCC 11.5 + OpenMPI 5.0.9 + EFA, -mcpu=neoverse-v{1,2} -mtune=...
+# Arm: GCC 11.5 + OpenMPI 4.1.7 (c7gn) or 5.0.9 (m8g) + EFA,
+#      -mcpu=neoverse-v{1,2} -mtune=...
 # Pure MPI: 1 OpenMP thread per rank, 192 cores/node (64 on c7gn)
 
 # x86 —————————————————————————————————————————————————————————————————————
 # 8N data collected but not plotted (see README): from 4N to 8N, hpc7a ran
-# 1.25x as fast (3 runs each) and hpc8a 1.30x (one run each), 63% and 65% of
-# linear scaling, so the chart caps at 4N to focus on the useful scaling range.
+# 1.25x as fast (3 runs each) and hpc8a 1.31x (3 runs each, the medians), 63%
+# and 65% of linear scaling, so the chart caps at 4N to focus on the useful
+# scaling range.
 nodes_x86 = np.array([1, 2, 4])
 # Speedup against 1 node hpc7a (= 1.00).
 su_hpc8a = np.array([1.442291, 2.444642, 4.140721])  # AMD Zen5, AVX-512
@@ -106,9 +107,9 @@ fig, ax = plt.subplots(figsize=(9, 6))
 x_pos = np.arange(len(nodes_arm))
 
 b_g3 = ax.bar(x_pos - BAR_W/2, su_c7gn, BAR_W, color=C7GN_COLOR,
-              edgecolor='black', label='c7gn (Graviton3E, 64 c/n)')
+              edgecolor='black', label='c7gn (Graviton3E, 64 c/n, OpenMPI 4)')
 ax.bar(x_pos + BAR_W/2, su_m8g, BAR_W, color=M8G_COLOR,
-       edgecolor='black', label='m8g (Graviton4, 192 c/n)')
+       edgecolor='black', label='m8g (Graviton4, 192 c/n, OpenMPI 5)')
 
 # Hatched first bar to mark it's estimated
 b_g3[0].set_hatch('///')
@@ -142,7 +143,7 @@ ax.text(3 + BAR_W/2, -0.07, "(1 replica)",
         transform=ax.get_xaxis_transform())
 
 fig.suptitle("OpenRadioss — Graviton3E (c7gn) vs Graviton4 (m8g)   "
-             "[GCC + OpenMPI 5 + EFA]",
+             "[GCC + OpenMPI + EFA]",
              fontsize=13, fontweight='bold', y=1.00)
 plt.tight_layout()
 plt.savefig("OpenRadioss-Taurus10M-Graviton3VsGraviton4.png",
