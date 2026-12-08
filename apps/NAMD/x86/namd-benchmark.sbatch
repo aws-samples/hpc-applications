@@ -11,14 +11,15 @@
 # x86 HPC instances over EFA.
 #
 # NAMD is built on Charm++ (MPI/SMP backend over the system OpenMPI). This
-# launcher uses mpirun to start PROCS_PER_NODE processes per node (default 1),
-# each with PPN worker threads and a communication thread, so inter-node traffic
-# rides EFA through OpenMPI's libfabric provider. Single-node runs use the same
-# binary. On more than one node, with at most 8 cores per process, libfabric's
-# EFA provider copies every message larger than one packet into buffers it
-# registered at start-up, instead of registering each message's memory with the
-# device (FI_EFA_MR_CACHE_ENABLE=0, FI_EFA_INTER_MAX_MEDIUM_MESSAGE_SIZE=0; see
-# the README, "More than one node").
+# launcher uses mpirun to start PROCS_PER_NODE processes per node (by default
+# one for every 8 cores, see below), each with PPN worker threads and a
+# communication thread, so inter-node traffic rides EFA through OpenMPI's
+# libfabric provider. Single-node runs use the same binary. On more than one
+# node, with at most 8 cores per process, libfabric's EFA provider copies every
+# message larger than one packet into buffers it registered at start-up,
+# instead of registering each message's memory with the device
+# (FI_EFA_MR_CACHE_ENABLE=0, FI_EFA_INTER_MAX_MEDIUM_MESSAGE_SIZE=0; see the
+# README, "More than one node").
 #
 # Performance metric: NAMD prints `Info: Benchmark time: ... <days/ns> days/ns`.
 # The launcher extracts days/ns from the LAST such line and reports
@@ -40,8 +41,11 @@
 #   PPN         worker threads (PEs) per process   (default: the process's
 #               cores - 1; with one process per node on hpc8a.96xlarge and
 #               hpc7a.96xlarge 23, 47, 71, 95, 119, 143, 167, 191 or 192, see
+#               below). Set alone, it keeps one process per node
+#   PROCS_PER_NODE  NAMD processes per node, P     (default: one for every 8
+#               cores, or 1 when the node's cores are not a multiple of 8 or
+#               PPN is set; PROCS_PER_NODE=1 runs one process per node; see
 #               below)
-#   PROCS_PER_NODE  NAMD processes per node, P     (default 1; see below)
 #   NAMD_EXTRA_ARGS namd3 options added before the config, each a +word
 #               (for example +notiles)
 #   BASE_DIR    run-output root (absolute path)    (default /fsx/namd)
@@ -54,7 +58,7 @@ NAMD_ENV="${NAMD_ENV:-}"
 MODEL="${MODEL:-ApoA1}"
 TIMESTEPS="${TIMESTEPS:-1000}"
 PPN="${PPN:-}"
-PROCS_PER_NODE="${PROCS_PER_NODE:-1}"
+PROCS_PER_NODE="${PROCS_PER_NODE:-}"
 NAMD_EXTRA_ARGS="${NAMD_EXTRA_ARGS:-}"
 BASE_DIR="${BASE_DIR:-/fsx/namd}"
 
@@ -90,6 +94,17 @@ CORES_PER_NODE="${SLURM_CPUS_ON_NODE:-$(nproc)}"
 # SMP: PROCS_PER_NODE (P) processes per node, each with G = cores / P cores of
 # its own: a communication thread and PPN = G - 1 worker threads by default.
 # More than one process per node needs a full node: PPN is then G - 1.
+# With PROCS_PER_NODE unset, each process gets 8 cores (P = cores / 8), the
+# layout the README recommends, when the node's cores are a multiple of 8; with
+# PPN set, or another core count, the launcher starts one process per node, as
+# PROCS_PER_NODE=1 does.
+if [ -z "${PROCS_PER_NODE}" ]; then
+  if [ -z "${PPN}" ] && (( CORES_PER_NODE % 8 == 0 )); then
+    PROCS_PER_NODE=$(( CORES_PER_NODE / 8 ))
+  else
+    PROCS_PER_NODE=1
+  fi
+fi
 P="${PROCS_PER_NODE}"
 [[ "${P}" =~ ^[1-9][0-9]*$ ]] && (( P <= CORES_PER_NODE / 2 && CORES_PER_NODE % P == 0 )) \
   || fail "PROCS_PER_NODE='${P}' invalid (an integer that divides the node's ${CORES_PER_NODE} cores and leaves each process at least 2)"

@@ -14,10 +14,10 @@ adds a run to the shared benchmark dataset (see "Contribute your results").
 From AWS runs of November 2026 on six instance types, 1,000 steps of each benchmark, with each CPU vendor's results
 against one node of the same vendor (see [Performance](#performance)):
 
-- **Processes per node.** Set `PROCS_PER_NODE` so that each process has 8 cores (24 processes per node on the 192-core
-  types, 12 on `hpc6a.48xlarge`, 8 on `hpc6id.32xlarge`), or 4 on more than one node (next item). On one node, the
-  default, one process per node, ran ApoA1 and F1-ATPase slower on every type measured that way, and STMV slower or
-  faster depending on the type:
+- **Processes per node.** Give each process 8 cores, the launcher's default (24 processes per node on the 192-core
+  types, 12 on `hpc6a.48xlarge`, 8 on `hpc6id.32xlarge`), or 4 on more than one node (next item). On one node, one
+  process per node (`PROCS_PER_NODE=1`) ran ApoA1 and F1-ATPase slower on every type measured that way, and STMV slower
+  or faster depending on the type:
   - AMD: on one `hpc8a.96xlarge`, one process ran ApoA1 at 0.34×, F1-ATPase at 0.76× and STMV at 0.90× the rate of 24
     processes of 8 cores (2 runs each). On one `hpc7a.96xlarge` and one `hpc6a.48xlarge`, it ran STMV at 1.06× and
     1.08× the rate of 8 cores per process (2 runs each).
@@ -76,10 +76,10 @@ against one node of the same vendor (see [Performance](#performance)):
 Charm++ has several network layers (`netlrts`, `mpi`, `ucx`, `ofi`, `verbs`, `multicore`). The build uses its `mpi`
 layer on top of the system Open MPI, which carries the traffic between nodes over EFA through its libfabric provider.
 It builds the SMP variant of that layer (`mpi-linux-x86_64-smp`): each NAMD process runs `PPN` worker threads (PEs)
-and one communication thread. The launcher starts `PROCS_PER_NODE` processes per node, one by default, so each node
-runs `PROCS_PER_NODE` × (`PPN` + 1) threads. A run on one node uses the same binary. On more than one node the layout
-matters, and with at most 8 cores per process the launcher also sets two libfabric settings for EFA (see "More than one
-node").
+and one communication thread. The launcher starts `PROCS_PER_NODE` processes per node, by default one for every 8
+cores, so each node runs `PROCS_PER_NODE` × (`PPN` + 1) threads. A run on one node uses the same binary. On more than
+one node the layout matters, and with at most 8 cores per process the launcher also sets two libfabric settings for EFA
+(see "More than one node").
 
 ## Build
 
@@ -187,8 +187,8 @@ pass `sbatch --time` for a longer run. The launcher:
 | `NAMD_ENV` | the build of the node's instance family | The build's env script |
 | `MODEL` | `ApoA1` | `ApoA1`, `ATPase` (F1-ATPase), `STMV`, `DHFR` or `20STMV` |
 | `TIMESTEPS` | `1000` | The run's `numsteps` (and a `run` line's steps), 1 to 10,000,000 |
-| `PPN` | the process's cores − 1 | Worker threads (PEs) per process, 1 to 192. With one process per node on hpc8a.96xlarge and hpc7a.96xlarge: 23, 47, 71, 95, 119, 143, 167, 191 or 192 (see below). With more than one, the process's cores − 1 |
-| `PROCS_PER_NODE` | `1` | NAMD processes per node: a number that divides the node's cores and leaves each process at least two (see "Processes per node"). On more than one node, see "More than one node" |
+| `PPN` | the process's cores − 1 | Worker threads (PEs) per process, 1 to 192. With one process per node on hpc8a.96xlarge and hpc7a.96xlarge: 23, 47, 71, 95, 119, 143, 167, 191 or 192 (see below). With more than one, the process's cores − 1. Set with `PROCS_PER_NODE` unset, it keeps one process per node |
+| `PROCS_PER_NODE` | one for every 8 cores (24 on a 192-core node); `1` when the node's cores are not a multiple of 8 or `PPN` is set | NAMD processes per node: a number that divides the node's cores and leaves each process at least two (see "Processes per node"). `1` runs one process per node. On more than one node, see "More than one node" |
 | `FI_EFA_MR_CACHE_ENABLE`, `FI_EFA_INTER_MAX_MEDIUM_MESSAGE_SIZE` | `0` and `0` on more than one node with at most 8 cores per process; libfabric's defaults otherwise | libfabric's EFA settings, which the launcher passes to every process when it sets them (see "More than one node"). On more than one node it keeps a value you give either one in the job's environment, at any layout: `0` (for the cache also `false`, `no` or `off`) brings the other to `0` too unless you give it a value, and any other value leaves the other at libfabric's default. On one node the launcher sets neither |
 | `NAMD_EXTRA_ARGS` | none | `namd3` options added before the config, each a `+` and a name, for example `+notiles`. The launcher sets `+ppn`, `+setcpuaffinity`, `+pemap` and `+commap` itself |
 | `BASE_DIR` | `/fsx/namd` | Root of the deck cache and the run directories (an absolute path) |
@@ -212,8 +212,10 @@ MPI, the launcher waits while systemd-logind closes such a session (`loginctl sh
 Each NAMD process in SMP mode has one communication thread, which handles all of its messages to other processes.
 NAMD's user guide ("Improving Parallel Scaling" and "CPU Affinity") notes that this thread can limit an SMP build that
 spans several nodes, and shows `+pemap` and `+commap` for several processes per node. `PROCS_PER_NODE` (P) sets their
-number. The default, one process per node, ran most of the systems measured that way slower than processes of 8 cores,
-on one node too (see [Best practices in brief](#best-practices-in-brief) and [Performance](#performance)).
+number. By default each process has 8 cores, when the node's cores are a multiple of 8 and `PPN` is unset: 24 processes
+per node on 192 cores, 12 on 96 and 8 on 64. Otherwise the launcher starts one process per node, as `PROCS_PER_NODE=1`
+does. One process per node ran most of the systems measured that way slower than processes of 8 cores, on one node too
+(see [Best practices in brief](#best-practices-in-brief) and [Performance](#performance)).
 
 - P divides the node's cores, C, into groups of G = C / P consecutive cores, one group per process, with at least two
   cores each.
@@ -231,9 +233,9 @@ on one node too (see [Best practices in brief](#best-practices-in-brief) and [Pe
 - On hpc8a.96xlarge and hpc7a.96xlarge, each process's group must be whole CCDs of 8 cores, or half of one: P = 1, 2,
   3, 4, 6, 8, 12, 24 or 48. At 48, two processes of 4 cores share each CCD and its L3 cache. Any other P stops the job
   before anything runs.
-- Submit without `--ntasks-per-node`, as the examples do, or with `--ntasks-per-node` equal to `PROCS_PER_NODE`:
-  Open MPI starts at most Slurm's tasks per node on each node, so with fewer tasks per node than `PROCS_PER_NODE`
-  the run does not start.
+- Submit without `--ntasks-per-node`, as the examples do, or with `--ntasks-per-node` equal to the processes per node
+  (P, by default C / 8): Open MPI starts at most Slurm's tasks per node on each node, so with fewer tasks per node than
+  P the run does not start.
 
 | Instance | Cores | P that the launcher takes |
 |---|--:|---|
@@ -250,8 +252,8 @@ MODEL=STMV PROCS_PER_NODE=24 sbatch --nodes=2 x86/namd-benchmark.sbatch
 
 ## More than one node
 
-On more than one node, two things set NAMD's speed beyond the node count: the number of processes per node, which you
-set, and two libfabric settings for EFA, which the launcher sets when each process has at most 8 cores.
+On more than one node, two things set NAMD's speed beyond the node count: the number of processes per node, by default
+one for every 8 cores, and two libfabric settings for EFA, which the launcher sets with at most 8 cores per process.
 
 **The processes per node.** Each process's communication thread carries all of that process's messages to other
 processes, so on more than one node the process count sets how many threads share that work. Give each process 8 or 4
@@ -348,11 +350,11 @@ medians of [Performance](#performance).
 
 ## Cores per node on hpc8a.96xlarge and hpc7a.96xlarge
 
-hpc8a.96xlarge and hpc7a.96xlarge have 192 cores in 24 CCDs of 8, each CCD with an L3 cache of its own. With one
-NAMD process per node, it uses `PPN` + 1 cores, for its worker threads and its communication thread, and only 24, 48,
-72, 96, 120, 144, 168 or 192 cores per node give every CCD the same number of threads
-([Utils/flexible-cores](../../Utils/flexible-cores/)). So on these two types the launcher takes `PPN` = 23, 47, 71,
-95, 119, 143, 167, 191 or 192, and stops at any other value before anything runs, with an `ERROR:` that names those
+hpc8a.96xlarge and hpc7a.96xlarge have 192 cores in 24 CCDs of 8, each CCD with an L3 cache of its own. With one NAMD
+process per node (`PROCS_PER_NODE=1`, or `PPN` set alone), it uses `PPN` + 1 cores, for its worker threads and its
+communication thread, and only 24, 48, 72, 96, 120, 144, 168 or 192 cores per node give every CCD the same number of
+threads ([Utils/flexible-cores](../../Utils/flexible-cores/)). So on these two types the launcher takes `PPN` = 23, 47,
+71, 95, 119, 143, 167, 191 or 192, and stops at any other value before anything runs, with an `ERROR:` that names those
 values.
 
 - Below a full node (`PPN` 23 to 167), it pins the threads to the flexible-cores list of `PPN` + 1 cores: the

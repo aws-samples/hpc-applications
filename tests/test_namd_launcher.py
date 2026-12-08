@@ -56,7 +56,11 @@ These tests pin:
   consecutive cores, its communication thread on the first (+commap 0-<C-1>:G) and its G - 1 PEs on the others
   (+pemap 1-<C-1>:G.<G-1>), which these tests expand as Charm++ does and check core by core; the P values refused
   (on hpc8a.96xlarge and hpc7a.96xlarge, groups that are neither whole CCDs nor half of one); NAMD_EXTRA_ARGS; and the
-  mpirun command line the job log prints.
+  mpirun command line the job log prints;
+- the default layout, with PROCS_PER_NODE unset or empty: one process for every 8 cores (24 per node on 192 cores, 12
+  on 96, 8 on 64), on one node and on two, where the launcher then sets the EFA settings; one process per node when
+  the node's cores are not a multiple of 8 or PPN is set. The other tests run with PROCS_PER_NODE=1 unless they set
+  it.
 
 They run the script with stubs of curl (the instance metadata and the deck downloads), srun, fi_info, nproc, lscpu,
 loginctl, mpirun and the contribution recorder (DYNAMODB_RECORDER), from a temporary directory, with a clean
@@ -481,7 +485,9 @@ def run(work: Path, tools: Path, nodes: int = 1, env: dict[str, str | None] | No
                "STUB_RC": str(rc), "STUB_DECKS": str(served), "SLURM_JOB_ID": JOB_ID,
                "SLURM_JOB_NUM_NODES": str(nodes), "SLURM_CPUS_ON_NODE": "192", "SLURM_CLUSTER_NAME": "test",
                "SLURM_SUBMIT_DIR": str(submit), "BASE_DIR": str(base),
-               "DYNAMODB_RECORDER": str(stubs / "recorder-stub")}
+               "DYNAMODB_RECORDER": str(stubs / "recorder-stub"),
+               # One process per node, unless a test sets PROCS_PER_NODE or unsets it (None) for the default layout.
+               "PROCS_PER_NODE": "1"}
     for name, value in (env or {}).items():
         if value is None:
             job_env.pop(name, None)
@@ -1243,6 +1249,77 @@ def test_two_nodes_run_p_processes_on_each_with_the_same_node_local_maps(tmp_pat
     commap, pemap = (expand_map(v) for v in maps(call))
     assert [commap[k % len(commap)] for k in range(24, 48)] == [commap[k] for k in range(24)]
     assert [pemap[p % len(pemap)] for p in range(24 * 7, 48 * 7)] == pemap
+
+
+@pytest.mark.parametrize("itype, cores, procs", [
+    pytest.param("hpc8a.96xlarge", 192, 24, id="hpc8a.96xlarge: 24 processes"),
+    pytest.param("hpc7a.96xlarge", 192, 24, id="hpc7a.96xlarge: 24 processes"),
+    pytest.param("c8i.96xlarge", 192, 24, id="c8i.96xlarge: 24 processes"),
+    pytest.param("hpc6a.48xlarge", 96, 12, id="hpc6a.48xlarge: 12 processes"),
+    pytest.param("hpc6id.32xlarge", 64, 8, id="hpc6id.32xlarge: 8 processes"),
+])
+def test_by_default_each_process_has_8_cores(itype, cores, procs, tmp_path, host_tools):
+    """With PROCS_PER_NODE unset, one process for every 8 cores: each on 8 consecutive cores, its communication
+    thread on the first and 7 PEs on the others, with no lscpu, and the record and NAMDRESULT say so."""
+    cpuinfo = CPUINFO_AVX2 if itype.startswith("hpc6a") else CPUINFO_AVX512
+    job = run(tmp_path, host_tools, itype=itype, builds=ALL_TARGETS, cpuinfo=cpuinfo,
+              env={"PROCS_PER_NODE": None, "SLURM_CPUS_ON_NODE": str(cores)})
+    call = started(job)
+    assert mpi_words(call)[:4] == ["-np", str(procs), "--map-by", f"ppr:{procs}:node"]
+    assert namd_words(call)[1:3] == ["+ppn", "7"]
+    assert_whole_groups(call, cores, procs)
+    assert job.lscpu == []
+    (result,) = [line for line in job.out if line.startswith("NAMDRESULT ")]
+    assert " ppn=7 " in result and result.endswith(f" procs_per_node={procs}")
+    args = recorded(job)["args"]
+    i = args.index("--metric")
+    assert args[i:i + 4] == ["--metric", f"procs_per_node={procs}", "--metric", "pes_per_proc=7"]
+
+
+@pytest.mark.parametrize("imds", ["ok", "none"])
+@pytest.mark.parametrize("value", [None, ""], ids=["unset", "empty"])
+def test_an_unset_or_empty_procs_per_node_takes_the_default(value, imds, tmp_path, host_tools):
+    """On a 192-core AMD node with no instance type too: 8 cores are a whole CCD, so lscpu is not asked."""
+    job = run(tmp_path, host_tools, imds=imds, env={"PROCS_PER_NODE": value})
+    call = started(job)
+    assert mpi_words(call)[:4] == ["-np", "24", "--map-by", "ppr:24:node"]
+    assert_whole_groups(call, 192, 24)
+    assert job.lscpu == [] and NOTE_APPLY not in job.err and NOTE_SKIP not in job.err
+
+
+def test_by_default_two_nodes_run_8_cores_per_process_with_the_efa_settings(tmp_path, host_tools):
+    job = run(tmp_path, host_tools, nodes=2, env={"PROCS_PER_NODE": None, "MODEL": "STMV"})
+    call = started(job)
+    assert mpi_words(call)[:4] == ["-np", "48", "--map-by", "ppr:24:node"]
+    assert call["efa_mr_cache"] == "0" and call["efa_medium_max"] == "0"
+    assert mpi_words(call)[-4:] == EFA_SETTINGS_PASSED
+    assert "EFA: FI_EFA_MR_CACHE_ENABLE=0 FI_EFA_INTER_MAX_MEDIUM_MESSAGE_SIZE=0" in job.out
+
+
+@pytest.mark.parametrize("cores", [36, 100])
+def test_by_default_a_node_whose_cores_are_not_a_multiple_of_8_runs_one_process(cores, tmp_path, host_tools):
+    job = run(tmp_path, host_tools, itype="c8i.96xlarge", builds=ALL_TARGETS,
+              env={"PROCS_PER_NODE": None, "SLURM_CPUS_ON_NODE": str(cores)})
+    call = started(job)
+    assert mpi_words(call)[:4] == ["-np", "1", "--map-by", "ppr:1:node"]
+    assert namd_words(call)[1:3] == ["+ppn", str(cores - 1)]
+
+
+def test_with_ppn_set_alone_the_launcher_starts_one_process_per_node(tmp_path, host_tools):
+    """PPN set and PROCS_PER_NODE unset gives one process per node, as PROCS_PER_NODE=1 does: on hpc8a.96xlarge,
+    PPN 95 then takes the 96-core flexible-cores list."""
+    job = run(tmp_path, host_tools, env={"PROCS_PER_NODE": None, "PPN": "95"})
+    call = started(job)
+    assert mpi_words(call)[:4] == ["-np", "1", "--map-by", "ppr:1:node"]
+    assert namd_words(call)[1:3] == ["+ppn", "95"]
+    assert any(line.startswith("Flexible cores: ") for line in job.out), job.out
+
+
+def test_procs_per_node_1_runs_one_process_on_the_full_node(tmp_path, host_tools):
+    call = started(run(tmp_path, host_tools, env={"PROCS_PER_NODE": "1"}))
+    assert mpi_words(call)[:4] == ["-np", "1", "--map-by", "ppr:1:node"]
+    assert namd_words(call)[1:3] == ["+ppn", "191"]
+    assert_whole_groups(call, 192, 1)
 
 
 PROCS_REFUSED = ["0", "abc", "5", "97", "192", "-2", "+2", "02"]
