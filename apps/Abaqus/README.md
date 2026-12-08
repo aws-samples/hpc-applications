@@ -83,6 +83,8 @@ The most important parameters are:
   * `mp_host_split` Should be set to an integer equal to the desired number of MPI processes to run on each node.
   * `scratch` This variable defines the path of the scratch directory being used in the Implicit simulation only. This is typically set to the local NVME disk or on FSx for Lustre.
 
+The job script, [`Abaqus.sbatch`](Abaqus.sbatch), takes its settings in the job's environment (`MP_HOST_SPLIT=4 sbatch Abaqus.sbatch <input file>`): sbatch passes its environment to the job. With an `--export` list instead (`sbatch --export=ALL,MP_HOST_SPLIT=4 ...`, or any other value but `ALL` or `NIL`, `NONE` included), Slurm loads your login environment on the job's first node with `su - <user>`, which opens and closes a systemd-logind session there. On nodes where systemd-logind removes a user's IPC objects once the user's last session has ended (`RemoveIPC=yes`, its default), your files in `/dev/shm` on that node are removed about 10 seconds later ([logind.conf](https://www.freedesktop.org/software/systemd/man/latest/logind.conf.html), `RemoveIPC=` and `UserStopDelaySec=`), including the shared memory that MPI creates for the ranks on the node. So before Abaqus starts its MPI processes (`mp_mode = MPI`), the script waits while systemd-logind closes such a session (`loginctl show-user <uid> -p State` reads `closing`), at most 30 seconds, and prints how long it waited; with no such session it does not wait.
+
 
 **_NOTE:_**  For the full Abaqus guide please refer to the official documentation.
 
