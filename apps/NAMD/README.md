@@ -54,6 +54,11 @@ against one node of the same vendor (see [Performance](#performance)):
   `+notiles`. On one node, STMV ran faster with them than with `+notiles` on the same type:
   - AMD: 1.90 times as fast on `hpc8a.96xlarge`.
   - Intel: 1.89 times as fast on `c8i.96xlarge`.
+- **One thread per core.** Run NAMD's threads one per physical core: the `c8i.96xlarge` and `r8i.96xlarge` runs had
+  simultaneous multithreading turned off (ParallelCluster's `DisableSimultaneousMultithreading: true`), and
+  `hpc8a.96xlarge`, `hpc7a.96xlarge`, `hpc6a.48xlarge`, `hpc6id.32xlarge` and `m8a.48xlarge` have one thread per core.
+  The launcher takes the CPUs the job has on a node as cores, so with simultaneous multithreading on, a full node's
+  layout puts two of the job's threads on each core.
 - **EFA settings.** On more than one node, keep the two EFA settings that the launcher sets at 8 or fewer cores per
   process (see "More than one node"): every result here on more than one node at 8 or 4 cores per process ran with them.
   They were measured for NAMD with this build, and are not a recommendation for other applications on EFA.
