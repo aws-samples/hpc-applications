@@ -13,6 +13,13 @@ Parameters:
     MaxLength: 64
     AllowedPattern: (?=^.{8,64}$)((?=.*\d)(?=.*[A-Z])(?=.*[a-z])|(?=.*\d)(?=.*[^A-Za-z0-9\s])(?=.*[a-z])|(?=.*[^A-Za-z0-9\s])(?=.*[A-Z])(?=.*[a-z])|(?=.*\d)(?=.*[A-Z])(?=.*[^A-Za-z0-9\s]))^.*
     NoEcho: true
+  UserPassword:
+    Description: Password of user000, the directory's ready-made user account. Use one other than the admin password. Active Directory refuses a password that contains user000, in upper or lower case.
+    Type: String
+    MinLength: 8
+    MaxLength: 64
+    AllowedPattern: (?=^.{8,64}$)((?=.*\d)(?=.*[A-Z])(?=.*[a-z])|(?=.*\d)(?=.*[^A-Za-z0-9\s])(?=.*[a-z])|(?=.*[^A-Za-z0-9\s])(?=.*[A-Z])(?=.*[a-z])|(?=.*\d)(?=.*[A-Z])(?=.*[^A-Za-z0-9\s]))^.*
+    NoEcho: true
   Vpc:
     Description: VPC ID to create the Directory Service.
     Type: String
@@ -310,11 +317,12 @@ Resources:
   # -----------------------------------------------------------------------------
   # Post custom resource: sets the passwords of the directory's users, stops the domain admin node.
   # ReadOnlyUser, the account ParallelCluster's SSSD binds as, gets a password of its own: PostLambda makes it,
-  # sets it in the directory, then stores it in ReadOnlyPasswordSecret.
-  # On a stack update, Post gives ReadOnlyUser and the secret a new password if the secret is empty or holds a
-  # password that the template's parameters give: a stack made from an earlier version of this template holds the
-  # admin password there. Only the secret's current version then keeps a staging label. A running cluster keeps
-  # the earlier password in its SSSD configuration until its compute fleet is stopped and
+  # sets it in the directory, then stores it in ReadOnlyPasswordSecret. user000 gets the UserPassword parameter's.
+  # On a stack update, user000 first gets UserPassword again if it changed. Then Post gives ReadOnlyUser and the
+  # secret a new password if the secret is empty or holds a password that the template's parameters give: a stack
+  # made from an earlier version of this template holds the admin password there. Only the secret's current version
+  # then keeps a staging label. A running cluster keeps ReadOnlyUser's earlier password in its SSSD configuration
+  # until its compute fleet is stopped and
   # /opt/parallelcluster/scripts/directory_service/update_directory_service_password.sh has run on its head node.
   # -----------------------------------------------------------------------------
   PostRole:
@@ -518,6 +526,13 @@ Resources:
                   elif event['RequestType'] == 'Update' and 'ReadOnlyPassword' not in properties:
                       # An update to this version of the template. An update back to an earlier version (a
                       # rollback) gives ReadOnlyPassword: as the earlier code did on every update, nothing changes.
+                      # user000 gets UserPassword when it changed, so a password that user000 set for itself is
+                      # kept by any other update. It comes first, so a UserPassword that the directory refuses fails
+                      # the update before ReadOnlyUser and its secret change.
+                      if properties['UserPassword'] != previous.get('UserPassword'):
+                          ds.reset_user_password(DirectoryId=properties['DirectoryId'], UserName='user000',
+                                                 NewPassword=properties['UserPassword'])
+                          logger.info('user000 has the password the UserPassword parameter gives')
                       set_read_only_user(properties['DirectoryId'], properties['PasswordSecretArn'], given_passwords)
               except Exception as error:
                   response_status = cfnresponse.FAILED
@@ -532,7 +547,7 @@ Resources:
       ServiceToken: !GetAtt PostLambda.Arn
       AdminNodeInstanceId: !Ref AdDomainAdminNode
       DirectoryId: !Ref Directory
-      UserPassword: !Ref AdminPassword
+      UserPassword: !Ref UserPassword
       AdminPassword: !Ref AdminPassword
       PasswordSecretArn: !Ref ReadOnlyPasswordSecret
 

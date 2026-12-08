@@ -9,6 +9,7 @@ Metadata:
         Parameters:
           - DomainName
           - AdminPassword
+          - UserPassword
       - Label:
           default: Cluster
         Parameters:
@@ -24,6 +25,8 @@ Metadata:
         default: 'AD Domain Name:'
       AdminPassword:
         default: 'AD Admin Password:'
+      UserPassword:
+        default: 'user000 Password:'
       KeyName:
         default: 'SSH Key Name:'
       HeadNodeInstanceType:
@@ -40,7 +43,14 @@ Parameters:
     Default: corp.pcluster.com
     AllowedPattern: ^([a-zA-Z0-9]+[\.-])+([a-zA-Z0-9])+$
   AdminPassword:
-    Description: Active Directory Admin password (also used for the seeded users).
+    Description: Active Directory Admin password.
+    Type: String
+    NoEcho: true
+    MinLength: 8
+    MaxLength: 64
+    AllowedPattern: (?=^.{8,64}$)((?=.*\d)(?=.*[A-Z])(?=.*[a-z])|(?=.*\d)(?=.*[^A-Za-z0-9\s])(?=.*[a-z])|(?=.*[^A-Za-z0-9\s])(?=.*[A-Z])(?=.*[a-z])|(?=.*\d)(?=.*[A-Z])(?=.*[^A-Za-z0-9\s]))^.*
+  UserPassword:
+    Description: Password of user000, the directory's ready-made user account. Use one other than the Admin password. Active Directory refuses a password that contains user000, in upper or lower case.
     Type: String
     NoEcho: true
     MinLength: 8
@@ -109,6 +119,7 @@ Resources:
       Parameters:
         DomainName: !Ref DomainName
         AdminPassword: !Ref AdminPassword
+        UserPassword: !Ref UserPassword
         Vpc: !GetAtt HPCNetworkStack.Outputs.VPC
         PrivateSubnetOne: !GetAtt HPCNetworkStack.Outputs.PrivateSubnetA
         # Microsoft AD + LDAPS NLB require two subnets in two AZs.
