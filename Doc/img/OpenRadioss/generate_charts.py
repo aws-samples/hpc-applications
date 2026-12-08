@@ -27,8 +27,7 @@ import numpy as np
 # decimals are the fewest with which the charts come out pixel for pixel as
 # when they were computed from the runs' times.
 # ---------------------------------------------------------------------------
-# All runs: 3 replicas each (8N m8g: 1), mean reported. CV = coefficient of
-# variation.
+# All runs: 3 replicas each (8N m8g: 1), mean reported.
 # x86: GCC 11.5 + OpenMPI 4.1.7 + EFA, -march=x86-64-v4 -mtune=znver4
 # Arm: GCC 11.5 + OpenMPI 4.1.7 (c7gn) or 5.0.9 (m8g) + EFA,
 #      -mcpu=neoverse-v{1,2} -mtune=...
