@@ -10,7 +10,8 @@
 # /opt/amazon/openmpi (so EFA is automatic at runtime), and enables the
 # packages we need for the LJ-melt, Rhodopsin, and EAM benchmarks.
 #
-# Override via --export=ALL,...:
+# Override in the job's environment (VAR=value sbatch ...) rather than in an
+# sbatch --export list (apps/LAMMPS/README.md, "Passing settings"):
 #   LAMMPS_TAG       release tag from github.com/lammps/lammps
 #                    (default: stable_2Aug2023_update3)
 #   BASE_DIR         install root (default: /fsx/lammps)

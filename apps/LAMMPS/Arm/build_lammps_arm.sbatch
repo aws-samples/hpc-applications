@@ -10,7 +10,8 @@
 # auto-detected from /proc/cpuinfo so a single script targets both
 # hpc7g (Neoverse V1 / Graviton3E) and m8g (Neoverse V2 / Graviton4).
 #
-# Override via --export=ALL,...:
+# Override in the job's environment (VAR=value sbatch ...) rather than in an
+# sbatch --export list (apps/LAMMPS/README.md, "Passing settings"):
 #   LAMMPS_TAG       release tag (default: stable_2Aug2023_update3)
 #   OMPI_VERSION     4 (default, /opt/amazon/openmpi)
 #                     or 5 (/opt/amazon/openmpi5) — recommended for
