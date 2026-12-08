@@ -166,6 +166,53 @@ is "an error wins over a normal line elsewhere" "$(lsdyna_termination "${TMP}/d3
 is "no termination line" "$(lsdyna_termination "${TMP}/model/deck.k")" "none"
 is "no elapsed line" "$(lsdyna_elapsed "${TMP}/out")" ""
 
+echo "== the logind wait =="
+# Stub loginctl and sleep, in a PATH with no loginctl or sleep of the host. The
+# stub loginctl answers `show-user <uid> -p State --value` as STUB_LOGIND says:
+# closing:<n> (closing for its first n calls, then exit 1, as once logind has
+# freed the user), active, or none (exit 1); the stub sleep returns at once.
+mkdir -p "${TMP}/wait/stubs" "${TMP}/wait/nologinctl" "${TMP}/wait/host"
+cat > "${TMP}/wait/stubs/loginctl" <<'EOF'
+#!/bin/bash
+printf '%s\n' "$*" >> "${STUB_STATE}/loginctl.log"
+calls=$(wc -l < "${STUB_STATE}/loginctl.log")
+case "${STUB_LOGIND:-none}" in
+    active) echo active; exit 0 ;;
+    closing:*) [ "${calls}" -le "${STUB_LOGIND#closing:}" ] && { echo closing; exit 0; }; exit 1 ;;
+    *) exit 1 ;;
+esac
+EOF
+printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "${STUB_STATE}/sleep.log"\n' > "${TMP}/wait/stubs/sleep"
+cp "${TMP}/wait/stubs/sleep" "${TMP}/wait/nologinctl/sleep"
+chmod +x "${TMP}/wait/stubs/loginctl" "${TMP}/wait/stubs/sleep" "${TMP}/wait/nologinctl/sleep"
+for t in bash env id wc cat; do ln -s "$(command -v "${t}")" "${TMP}/wait/host/${t}"; done
+# wait_run <bin dir> <STUB_LOGIND>: lsdyna_wait_logind in a clean shell; sets
+# W_OUT, W_RC, W_CALLS and W_SLEEPS.
+wait_run() {
+    local state="${TMP}/wait/state.${RANDOM}${RANDOM}"
+    mkdir -p "${state}"
+    W_OUT="$(env -i PATH="$1:${TMP}/wait/host" STUB_STATE="${state}" STUB_LOGIND="$2" \
+        bash --noprofile --norc -c 'set -uo pipefail; . "$1"; lsdyna_wait_logind; echo "waited=${LOGIND_WAITED}"' \
+        _ "${HERE}/../lib/lsdyna-run.sh" 2>&1)"
+    W_RC=$?
+    W_CALLS="$(cat "${state}/loginctl.log" 2>/dev/null | wc -l)"
+    W_SLEEPS="$(cat "${state}/sleep.log" 2>/dev/null | wc -l)"
+}
+wait_run "${TMP}/wait/stubs" closing:3
+is "closing for 3 answers: 4 calls, 3 sleeps" "${W_RC}/${W_CALLS}/${W_SLEEPS}" "0/4/3"
+is "closing for 3 answers: the waited line" "${W_OUT}" "==> waited 1.5 s while systemd-logind closed this user's session, before starting MPI
+waited=3"
+wait_run "${TMP}/wait/stubs" closing:1000
+is "closing past 30 s: 60 sleeps, then it goes on" "${W_RC}/${W_SLEEPS}" "0/60"
+is "closing past 30 s: the waited line" "${W_OUT}" "==> waited 30.0 s while systemd-logind closed this user's session, before starting MPI
+waited=60"
+for st in none active; do
+    wait_run "${TMP}/wait/stubs" "${st}"
+    is "${st}: one call, no sleep, nothing printed" "${W_RC}/${W_CALLS}/${W_SLEEPS}/${W_OUT}" "0/1/0/waited=0"
+done
+wait_run "${TMP}/wait/nologinctl" closing:3
+is "no loginctl: no sleep, nothing printed" "${W_RC}/${W_SLEEPS}/${W_OUT}" "0/0/waited=0"
+
 echo
 echo "lsdyna-run: ${pass} passed, ${fail} failed"
 [ "${fail}" -eq 0 ]

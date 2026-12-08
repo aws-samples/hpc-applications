@@ -165,6 +165,9 @@ CMD=(mpirun -np "${NP}" -ppn "${RPN}" "${SOLVER}" "i=$(basename "${INPUT_FILE}")
 echo "Instance type: ${INSTANCE_TYPE:-unknown}; ${NODES} node(s) x ${RPN} ranks; pinning: ${LSDYNA_PINNING}"
 echo "Licence: LSTC_LICENSE=${LSTC_LICENSE}; LSTC_RSH=${LSTC_RSH:-unset (the default of the build)}"
 echo "pfile: $(tr '\n' ' ' < run.pfile)"
+# Wait while systemd-logind closes this user's session, before LS-DYNA starts
+# (lib/lsdyna-run.sh, lsdyna_wait_logind, says why).
+lsdyna_wait_logind
 echo "Running: ${CMD[*]}"
 "${CMD[@]}" 2>&1 | tee "output.${SLURM_JOB_ID}.out"
 _mpi_rc="${PIPESTATUS[0]}"

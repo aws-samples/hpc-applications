@@ -35,7 +35,7 @@ The shape is sbatch's own: `--nodes`, `--ntasks-per-node`, `--constraint` and `-
 1. Checks the shape (one rank count on every node) and the pinning before anything starts (see [Pinning on Hpc8a and Hpc7a](#pinning-on-hpc8a-and-hpc7a)).
 2. Makes a run directory under `${BASE_DIR:-/fsx}`, links every file of the deck's directory into it (so the deck finds its `*INCLUDE` files), and writes the run's pfile: the given one without its directory section, plus `dir { global <run dir> local <run dir>/local }`. Keep each model's input files in a directory of their own: the script refuses a directory that holds an earlier run's output (`d3hsp`, `messag`, ...), because LS-DYNA would write through the links.
 3. Drops the page cache and sets transparent huge pages to `always` on every node.
-4. Runs `mpirun -np <ranks> -ppn <ranks per node> <solver> i=<deck> p=run.pfile [memory=...] [memory2=...]`.
+4. Waits, at most 30 seconds, while systemd-logind closes a login session of yours on the first node (see [Node preparation](#node-preparation)), then runs `mpirun -np <ranks> -ppn <ranks per node> <solver> i=<deck> p=run.pfile [memory=...] [memory2=...]`.
 5. Decides the outcome from LS-DYNA's own termination line, not from the exit status, and records the benchmark (see [Contribute your results](#contribute-your-results)) only after a normal termination.
 
 | Variable | Effect |
@@ -83,6 +83,8 @@ Each MPP rank writes its own message file (`local/mesNNNN`), and rank 0's output
 ### Node preparation
 
 Before the solve, the script drops the page cache and sets transparent huge pages to `always` on every node, as the other apps' scripts here do, so every run starts from the same memory state.
+
+Pass settings in the job's environment, as the examples do (`export MEMORY=900m`, or `MEMORY=900m sbatch ...`): sbatch passes its environment to the job. With an `--export` list instead (`sbatch --export=ALL,MEMORY=900m ...`, or any other value but `ALL` or `NIL`, `NONE` included), Slurm loads your login environment on the job's first node with `su - <user>`, which opens and closes a systemd-logind session there. On nodes where systemd-logind removes a user's IPC objects once the user's last session has ended (`RemoveIPC=yes`, its default), your files in `/dev/shm` on that node are removed about 10 seconds later ([logind.conf](https://www.freedesktop.org/software/systemd/man/latest/logind.conf.html), `RemoveIPC=` and `UserStopDelaySec=`), including the shared memory that MPI creates for the ranks on the node. So before LS-DYNA starts, the script (`lsdyna_wait_logind` in [`lib/lsdyna-run.sh`](lib/lsdyna-run.sh)) waits while systemd-logind closes such a session (`loginctl show-user <uid> -p State` reads `closing`), at most 30 seconds, and prints how long it waited; with no such session it does not wait.
 
 ### Pinning on Hpc8a and Hpc7a
 
@@ -245,7 +247,7 @@ A dash: not run on that version. Of these versions, car2car-ver10 runs on R13.1,
 | File | |
 |---|---|
 | [`LS-Dyna.sbatch`](LS-Dyna.sbatch) | One LS-DYNA MPP run with Intel MPI 2021 over EFA |
-| [`lib/lsdyna-run.sh`](lib/lsdyna-run.sh) | The script's checks and helpers: pinning, licence, pfile, termination |
+| [`lib/lsdyna-run.sh`](lib/lsdyna-run.sh) | The script's checks and helpers: pinning, licence, pfile, termination, the logind wait |
 | [`model-fixes.sh`](model-fixes.sh) | The documented input changes for current releases |
 | [`tests/`](tests/) | `tests/run-tests.sh`: the script, its helpers and the fixes, with stubbed Slurm, MPI and solver |
 | [`dynamodb/`](dynamodb/) | The benchmark recorder |
