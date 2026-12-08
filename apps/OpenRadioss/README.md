@@ -163,11 +163,11 @@ Taurus' recommended simulation times (from the OpenRadioss benchmark documentati
 | `0.01001` | ~50,000 | **Performance / scaling studies** |
 | `0.12001` | ~600,000 | Full 120 ms simulation |
 
-The scaling numbers reported below use `SIM_TIME=0.01` (50,253 cycles). This is long enough that the engine dominates total wall time at all node counts and short enough to fit 3 replicas per node count in a reasonable queue-time budget.
+The scaling numbers reported below use `SIM_TIME=0.01` (50,257 cycles). This is long enough that the engine dominates total wall time at all node counts and short enough to fit 3 replicas per node count in a reasonable queue-time budget.
 
 ## Performance
 
-All performance charts use the same methodology: **Ford Taurus 10M**, `SIM_TIME=0.01` (50,253 cycles), pure MPI (1 OpenMP thread per rank), 3 replicas per data point (1 for 8N m8g). Performance is expressed as **speedup over a 1-node baseline** computed from the Radioss-reported engine `ELAPSED TIME`.
+All performance charts use the same methodology: **Ford Taurus 10M**, `SIM_TIME=0.01` (50,257 cycles), pure MPI (1 OpenMP thread per rank), 3 replicas per data point (1 for 8N m8g). Performance is expressed as **speedup over a 1-node baseline** computed from the Radioss-reported engine `ELAPSED TIME`.
 
 ### x86 — hpc8a (Zen5) vs hpc7a (Zen4)
 

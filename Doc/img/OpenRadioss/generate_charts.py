@@ -8,7 +8,7 @@ Generate the OpenRadioss performance charts:
    Speedup normalised to 1 node c7gn, which is not measured: it is estimated
    as 2 x the 2N time.
 
-Benchmark: Ford Taurus (10M cells, SIM_TIME=0.01 = 50,253 cycles)
+Benchmark: Ford Taurus (10M cells, SIM_TIME=0.01 = 50,257 cycles)
 Metric: Radioss engine ELAPSED TIME, mean of 3 replicas (8N m8g: 1).
 
 Usage:
