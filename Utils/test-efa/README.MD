@@ -59,6 +59,8 @@ sbatch -n 200 testefa-arm.sbatch
 
 This example spans the job across 200 cores (`-n 200`). Feel free to adjust the core count, but use enough cores to span at least two compute nodes.
 
+Pass any settings in the job's environment (`VAR=value sbatch ...`): sbatch passes its environment to the job. With an `--export` list instead (`sbatch --export=ALL,VAR=value ...`, or any other value but `ALL` or `NIL`, `NONE` included), Slurm loads your login environment on the job's first node with `su - <user>`, which opens and closes a systemd-logind session there. On nodes where systemd-logind removes a user's IPC objects once the user's last session has ended (`RemoveIPC=yes`, its default), your files in `/dev/shm` on that node are removed about 10 seconds later ([logind.conf](https://www.freedesktop.org/software/systemd/man/latest/logind.conf.html), `RemoveIPC=` and `UserStopDelaySec=`), including the shared memory that MPI creates for the ranks on the node. So before `ring.exe` starts, the two scripts wait while systemd-logind closes such a session (`loginctl show-user <uid> -p State` reads `closing`), at most 30 seconds, and print how long they waited; with no such session they do not wait.
+
 The job captures the number of bytes received through the EFA device before and after the MPI run. In the job output file, verify that `recv_bytes` is higher after the job completes than before it started.
 
 For example:
