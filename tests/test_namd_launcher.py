@@ -3,13 +3,14 @@
 These tests pin:
 - the settings it refuses before mpirun starts (MODEL, TIMESTEPS, PPN, BASE_DIR);
 - the deck: fetched from the NAMD utilities page (DHFR's from NAMD's benchmark page) into BASE_DIR/benchmarks/<MODEL>/
-  when the cache lacks it, reused with no download when it holds it, and copied into a run directory of its own;
+  when the cache lacks it, reused with no download when it holds it, and copied into a run directory of its own; no
+  temporary directory to download into (mktemp -d) stops the job;
 - 20STMV: on first use, built from STMV with NAMD's construction scripts (stmv_sc14.tar.gz): the STMV deck (cached as
   for MODEL=STMV) and the scripts are fetched, psfgen runs their make_5x2x2stmv.pgn in a build directory of its own,
-  and the result moves into BASE_DIR/benchmarks/20STMV/ once both its files exist; a built system is reused with no
-  download; no psfgen, a psfgen that does not write both files, a cache directory that holds other files, or a config
-  without its plugin I/O alternative stops the job before mpirun; the run directory links the cache's files, and the
-  run config reads the js structure through NAMD's plugin I/O;
+  and the result moves into BASE_DIR/benchmarks/20STMV/, with mode 755, once both its files exist; a built system is
+  reused with no download; no build directory, no psfgen, a psfgen that does not write both files, a cache directory
+  that holds other files, or a config without its plugin I/O alternative stops the job before mpirun; the run
+  directory links the cache's files, and the run config reads the js structure through NAMD's plugin I/O;
 - the run's config: numsteps (and a run line) from TIMESTEPS, by default 1000, and for DHFR's GPU-offload config its
   num_steps_run, with doBenchmark and skipFFTWconfig set to 0; an outputTiming line when the deck has none, and the
   deck's output name without its directory, so NAMD writes its output files in the run directory; and the deck's
@@ -20,7 +21,9 @@ These tests pin:
   names them; with more cores per process, neither, and a line that says libfabric's defaults apply; a value the job
   already gives either setting kept and passed whatever the layout: one that turns its setting off (the cache's 0,
   false or OFF, the medium size's 0) brings the other to 0 too unless the job gives it, any other value leaves the
-  other at libfabric's default, and an empty value counts as none; on one node, neither;
+  other at libfabric's default, and an empty value counts as none; on one node, neither. The record's
+  --char efa_settings names the settings passed (each NAME=VALUE), or libfabric's defaults, and on one node there is
+  none;
 - the wait before mpirun while systemd-logind closes the user (loginctl's State "closing"), and none when loginctl
   gives another state, no state, or is not on the PATH;
 - the result: days/ns from the last "Benchmark time:" line, ns/day = 1 / days/ns, and the NAMDRESULT line;
@@ -29,7 +32,8 @@ These tests pin:
   and a NOTE that the run is not recorded;
 - the contribution recorder: called once after a complete run, from its run directory, with the case, days/ns,
   NAMD's WallClock time, the nodes, the cores the run used (PROCS_PER_NODE x (PPN + 1) per node, at most the node's)
-  and the instance type, and --metric procs_per_node, --metric pes_per_proc and --char avx512_tiles; found from the
+  and the instance type, and --metric procs_per_node, --metric pes_per_proc and --char avx512_tiles, and the build's
+  --char target_cpu and --char isa when its env script sets NAMD_TARGET_CPU and NAMD_ISA; found from the
   submit directory when DYNAMODB_RECORDER is unset; never called after a failed or incomplete run; a failing or
   missing recorder leaves the job's exit status 0, with a NOTE; and the repository's recorder, in --dry-run, records
   the run with each attribute once, DHFR's with the steps its run command ran;
@@ -39,17 +43,24 @@ These tests pin:
 - the build: with NAMD_ENV unset, the build of the node's instance family under BASE_DIR/x86_64/<version>-<family>/
   (the highest version), else the only build there, with a NOTE, else a stop that asks for NAMD_ENV; and an AVX-512
   build on a CPU without AVX-512, refused before anything runs;
+- a node with simultaneous multithreading on (/proc/cpuinfo gives a socket more hardware threads than cores): the job
+  runs as asked, with a NOTE that the README's layouts are for one thread per core;
 - cores per node on hpc8a.96xlarge and hpc7a.96xlarge, with one process per node: PPN 23, 47, 71, 95, 119, 143 and
   167 pin the communication thread to the first core of the flexible-cores list of PPN + 1 cores in
   Utils/flexible-cores/hello-cpu.openmpi.explicit.sbatch and the PEs to the rest, which puts (PPN + 1) / 24 threads on
   every CCD, on every node; PPN 191 and 192 fill the node; any other PPN stops the job before anything runs. With no
-  instance type, lscpu decides (in the C locale), and only where the type changes what the job does: a 192-core AMD
-  node gets the same check and lists, any other node none, each with a NOTE. Other types get no list and no check;
+  instance type (each answer that gives none), lscpu decides (in the C locale), and only where the type changes what
+  the job does: a 192-core AMD node gets the same check and lists, any other node none, each with a NOTE. Other types
+  get no list and no check;
 - processes per node (PROCS_PER_NODE, P): mpirun's -np and --map-by, and on a full node each process on G = cores / P
   consecutive cores, its communication thread on the first (+commap 0-<C-1>:G) and its G - 1 PEs on the others
   (+pemap 1-<C-1>:G.<G-1>), which these tests expand as Charm++ does and check core by core; the P values refused
   (on hpc8a.96xlarge and hpc7a.96xlarge, groups that are neither whole CCDs nor half of one); NAMD_EXTRA_ARGS; and the
-  mpirun command line the job log prints.
+  mpirun command line the job log prints;
+- the default layout, with PROCS_PER_NODE unset or empty: one process for every 8 cores (24 per node on 192 cores, 12
+  on 96, 8 on 64), on one node and on two, where the launcher then sets the EFA settings; one process per node when
+  the node's cores are not a multiple of 8 or PPN is set. The other tests run with PROCS_PER_NODE=1 unless they set
+  it.
 
 They run the script with stubs of curl (the instance metadata and the deck downloads), srun, fi_info, nproc, lscpu,
 loginctl, mpirun and the contribution recorder (DYNAMODB_RECORDER), from a temporary directory, with a clean
@@ -70,6 +81,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tarfile
 from dataclasses import dataclass
@@ -289,6 +301,12 @@ while read -r cmd fmt file _; do
 done < "$1"
 exit 0
 """
+# mktemp, for the tests where it cannot make a directory: an error, as mktemp prints one, and exit 1.
+MKTEMP_FAIL_STUB = r"""#!/bin/bash
+printf '%s\n' "$*" >> "${STATE}/mktemp.log"
+echo "mktemp: failed to create directory via template '${!#}': Permission denied" >&2
+exit 1
+"""
 # The variables the launcher may hand the contribution recorder.
 RECORDER_VARS = ("BENCHMARK_CASE", "DAYS_PER_NS", "NS_PER_DAY", "TIME_TO_SOLUTION", "NUM_INSTANCES", "NUM_CORES",
                  "CORES_PER_NODE", "INSTANCE_TYPE", "RUN_DIR", "SOURCE", "ATOMS_MILLION", "NAMD_VERSION")
@@ -425,15 +443,16 @@ def runnable_copy(work: Path, cpuinfo: str) -> Path:
 def run(work: Path, tools: Path, nodes: int = 1, env: dict[str, str | None] | None = None, imds: str = "ok",
         itype: str = "hpc8a.96xlarge", namd_out: str = "complete", rc: int = 0, cached: dict | None = None,
         decks: dict | None = None, builds: tuple = (HPC8A_BUILD,), cpuinfo: str = CPUINFO_AVX512,
-        psfgen: bool = True, kit: list[str] | None = None, loginctl: bool = True) -> Job:
+        psfgen: bool = True, kit: list[str] | None = None, loginctl: bool = True, mktemp_fails: bool = False) -> Job:
     """Run the script as a job on `nodes` nodes, from `work`/submit, with BASE_DIR `work`/base.
 
     `imds` and `itype` set the stub instance metadata, `namd_out` and `rc` the stub mpirun's output and exit status.
     `cached` puts decks in the cache ({MODEL: config lines or None for the default}), `decks` changes the tarballs the
     stub curl serves ({MODEL: config lines}). `builds` are the synthetic builds ((dirname, exports), ...), `cpuinfo`
     the node's /proc/cpuinfo, `psfgen` whether the builds hold psfgen, `kit` the lines of the 20STMV scripts'
-    config, and `loginctl` whether the stub loginctl is on the PATH (STUB_LOGIND sets its answers). DYNAMODB_RECORDER
-    is the stub recorder. `env` adds variables to the job's environment, or unsets them (None)."""
+    config, and `loginctl` whether the stub loginctl is on the PATH (STUB_LOGIND sets its answers). With `mktemp_fails`
+    a stub mktemp on the PATH makes no directory. DYNAMODB_RECORDER is the stub recorder. `env` adds variables to the
+    job's environment, or unsets them (None)."""
     stubs, state, submit, base, served, tmp = (work / d for d in ("stubs", "state", "submit", "base", "decks", "tmp"))
     for d in (stubs, state, submit, base, served, tmp):
         d.mkdir(parents=True, exist_ok=True)
@@ -441,6 +460,8 @@ def run(work: Path, tools: Path, nodes: int = 1, env: dict[str, str | None] | No
                     "lscpu": LSCPU_STUB, "mpirun": MPIRUN_STUB, "recorder-stub": RECORDER_STUB}
     if loginctl:
         stub_scripts["loginctl"] = LOGINCTL_STUB
+    if mktemp_fails:
+        stub_scripts["mktemp"] = MKTEMP_FAIL_STUB
     for name, text in stub_scripts.items():
         (stubs / name).write_text(text)
         (stubs / name).chmod(0o755)
@@ -464,7 +485,9 @@ def run(work: Path, tools: Path, nodes: int = 1, env: dict[str, str | None] | No
                "STUB_RC": str(rc), "STUB_DECKS": str(served), "SLURM_JOB_ID": JOB_ID,
                "SLURM_JOB_NUM_NODES": str(nodes), "SLURM_CPUS_ON_NODE": "192", "SLURM_CLUSTER_NAME": "test",
                "SLURM_SUBMIT_DIR": str(submit), "BASE_DIR": str(base),
-               "DYNAMODB_RECORDER": str(stubs / "recorder-stub")}
+               "DYNAMODB_RECORDER": str(stubs / "recorder-stub"),
+               # One process per node, unless a test sets PROCS_PER_NODE or unsets it (None) for the default layout.
+               "PROCS_PER_NODE": "1"}
     for name, value in (env or {}).items():
         if value is None:
             job_env.pop(name, None)
@@ -668,6 +691,35 @@ def test_two_nodes_keep_the_efa_settings_the_job_already_sets(tmp_path, host_too
     assert "EFA: FI_EFA_MR_CACHE_ENABLE=1 FI_EFA_INTER_MAX_MEDIUM_MESSAGE_SIZE=65536" in job.out
 
 
+@pytest.mark.parametrize("procs, given, settings", [
+    pytest.param(24, {}, "FI_EFA_MR_CACHE_ENABLE=0 FI_EFA_INTER_MAX_MEDIUM_MESSAGE_SIZE=0",
+                 id="24 per node: the launcher's settings"),
+    pytest.param(1, {}, "libfabric's defaults", id="1 process per node: libfabric's defaults"),
+    pytest.param(1, {"FI_EFA_MR_CACHE_ENABLE": "1"}, "FI_EFA_MR_CACHE_ENABLE=1", id="the job's cache setting"),
+    pytest.param(1, {"FI_EFA_INTER_MAX_MEDIUM_MESSAGE_SIZE": "65536"}, "FI_EFA_INTER_MAX_MEDIUM_MESSAGE_SIZE=65536",
+                 id="the job's medium size"),
+    pytest.param(24, {"FI_EFA_MR_CACHE_ENABLE": "false"}, "FI_EFA_MR_CACHE_ENABLE=false "
+                 "FI_EFA_INTER_MAX_MEDIUM_MESSAGE_SIZE=0", id="the job's cache off as false"),
+])
+def test_on_more_than_one_node_the_record_names_the_efa_settings_passed(procs, given, settings, tmp_path,
+                                                                        host_tools):
+    """--char efa_settings, last: each setting passed as NAME=VALUE, as the EFA line names them, or libfabric's
+    defaults when the launcher passes neither."""
+    job = run(tmp_path, host_tools, nodes=2, env={"MODEL": "STMV", "PROCS_PER_NODE": str(procs), **given})
+    assert recorded(job)["args"][-2:] == ["--char", f"efa_settings={settings}"]
+
+
+@pytest.mark.parametrize("given", [{}, {"FI_EFA_MR_CACHE_ENABLE": "0"}, {"EFA_CHARS": "efa_settings=stray"}],
+                         ids=["no setting", "the job's cache off", "an EFA_CHARS in the job's environment"])
+def test_on_one_node_the_record_names_no_efa_settings(given, tmp_path, host_tools):
+    """The record ends with the kernels' char: nothing comes from a variable of the job's environment that has
+    the name the launcher gives the settings' arguments."""
+    job = run(tmp_path, host_tools, env=given)
+    args = recorded(job)["args"]
+    assert not any(arg.startswith("efa_settings=") for arg in args)
+    assert args[-2:] == ["--char", "avx512_tiles=off"], args
+
+
 @pytest.mark.parametrize("nodes", [1, 2])
 def test_the_launcher_waits_while_logind_closes_the_user_before_mpirun(nodes, tmp_path, host_tools):
     job = run(tmp_path, host_tools, nodes=nodes, env={"STUB_LOGIND": "closing:3"})
@@ -763,6 +815,14 @@ def test_a_cached_deck_is_reused_with_no_download(tmp_path, host_tools):
     assert deck_downloads(job) == []
     (run_dir,) = job.run_dirs()
     assert (run_dir / "apoa1.psf").read_text() == "synthetic cached psf\n"
+
+
+def test_no_temporary_directory_to_download_a_deck_into_stops_the_job(tmp_path, host_tools):
+    """mktemp -d makes no directory: nothing is downloaded, and the deck's cache directory is removed."""
+    job = run(tmp_path, host_tools, mktemp_fails=True)
+    assert_refused(job, "ERROR: cannot make a temporary directory to download ApoA1 deck into (mktemp -d)")
+    assert deck_downloads(job) == []
+    assert not (job.base / "benchmarks" / "ApoA1").exists()
 
 
 def test_the_run_directory_names_the_job_model_cluster_nodes_type_and_pes(tmp_path, host_tools):
@@ -923,6 +983,38 @@ def test_an_avx2_build_runs_on_a_cpu_with_avx512_too(tmp_path, host_tools):
     started(job)
 
 
+def cpuinfo_with_threads(threads: int, cores: int) -> str:
+    """A /proc/cpuinfo with AVX-512, whose sockets have `threads` hardware threads (siblings) on `cores` cores."""
+    return (f"processor\t: 0\nphysical id\t: 0\nsiblings\t: {threads}\ncore id\t\t: 0\ncpu cores\t: {cores}\n"
+            "flags\t\t: fpu sse2 avx avx2 fma avx512f avx512dq avx512bw avx512vl\n")
+
+
+SMT_NOTE = re.compile(r"NOTE: \S*cpuinfo shows 192 hardware threads per socket on 96 cores \(simultaneous "
+                      r"multithreading\): the launcher takes the 384 CPUs the job has on this node as cores, and the "
+                      r"README's layouts are for one thread per core \(in ParallelCluster, "
+                      r"DisableSimultaneousMultithreading: true\)")
+
+
+def test_with_simultaneous_multithreading_on_the_job_runs_as_asked_with_a_note(tmp_path, host_tools):
+    """A c8i.96xlarge with SMT on: Slurm gives the job 384 CPUs, which the launcher takes as cores, as before; a NOTE
+    says the node runs more than one hardware thread per core."""
+    job = run(tmp_path, host_tools, itype="c8i.96xlarge", builds=ALL_TARGETS, cpuinfo=cpuinfo_with_threads(192, 96),
+              env={"SLURM_CPUS_ON_NODE": "384", "PROCS_PER_NODE": "24"})
+    call = started(job)
+    assert namd_words(call)[1:3] == ["+ppn", "15"] and maps(call) == ("0-383:16", "1-383:16.15")
+    assert [line for line in job.err if SMT_NOTE.fullmatch(line)] != [], job.err
+    assert recorded(job)["env"]["CORES_PER_NODE"] == "384"
+
+
+@pytest.mark.parametrize("cpuinfo", [cpuinfo_with_threads(96, 96), CPUINFO_AVX512],
+                         ids=["one thread per core", "no siblings or cpu cores lines"])
+def test_with_one_thread_per_core_there_is_no_note(cpuinfo, tmp_path, host_tools):
+    job = run(tmp_path, host_tools, itype="c8i.96xlarge", builds=ALL_TARGETS, cpuinfo=cpuinfo,
+              env={"PROCS_PER_NODE": "24"})
+    started(job)
+    assert "hardware threads" not in job.proc.stderr, job.proc.stderr
+
+
 # The PPN of each flexible-cores count below a full node, and the counts.
 LISTED_PPN = (23, 47, 71, 95, 119, 143, 167)
 FLEX_TYPES = ("hpc8a.96xlarge", "hpc7a.96xlarge")
@@ -1029,14 +1121,24 @@ NOTE_SKIP = ("NOTE: no instance type from the instance metadata, and lscpu does 
              "flexible-cores check and lists for hpc8a.96xlarge and hpc7a.96xlarge are skipped")
 
 
-def test_with_no_type_a_192_core_amd_node_gets_the_check(tmp_path, host_tools):
-    job = run(tmp_path / "63", host_tools, imds="none", env={"PPN": "63", "STUB_LSCPU": "amd-192"})
+def no_type_env(text: str | None) -> dict[str, str]:
+    """The job environment of a NO_TYPE answer: the metadata's text, for the answers that are not a type name."""
+    return {"STUB_IMDS_TEXT": text} if text is not None else {}
+
+
+@pytest.mark.parametrize("imds, text", NO_TYPE)
+def test_with_no_type_a_192_core_amd_node_gets_the_check(imds, text, tmp_path, host_tools):
+    """Every answer that gives no instance type (none, an HTTP error, a cut-off or not-a-type answer) leaves lscpu
+    to decide, and a 192-core AMD node then gets hpc8a.96xlarge's and hpc7a.96xlarge's check."""
+    job = run(tmp_path / "63", host_tools, imds=imds,
+              env={"PPN": "63", "STUB_LSCPU": "amd-192", **no_type_env(text)})
     assert_refused(job, flex_error(63, "this 192-core AMD node", "this node"))
     assert NOTE_APPLY in job.err
 
 
-def test_with_no_type_a_192_core_amd_node_gets_the_lists(tmp_path, host_tools):
-    job = run(tmp_path, host_tools, imds="none", env={"PPN": "95", "STUB_LSCPU": "amd-192"})
+@pytest.mark.parametrize("imds, text", NO_TYPE)
+def test_with_no_type_a_192_core_amd_node_gets_the_lists(imds, text, tmp_path, host_tools):
+    job = run(tmp_path, host_tools, imds=imds, env={"PPN": "95", "STUB_LSCPU": "amd-192", **no_type_env(text)})
     commap, pemap = maps(started(job))
     listed = flexible_cores_lists()[96]
     assert commap == str(listed[0]) and pemap == ",".join(map(str, listed[1:]))
@@ -1149,6 +1251,77 @@ def test_two_nodes_run_p_processes_on_each_with_the_same_node_local_maps(tmp_pat
     assert [pemap[p % len(pemap)] for p in range(24 * 7, 48 * 7)] == pemap
 
 
+@pytest.mark.parametrize("itype, cores, procs", [
+    pytest.param("hpc8a.96xlarge", 192, 24, id="hpc8a.96xlarge: 24 processes"),
+    pytest.param("hpc7a.96xlarge", 192, 24, id="hpc7a.96xlarge: 24 processes"),
+    pytest.param("c8i.96xlarge", 192, 24, id="c8i.96xlarge: 24 processes"),
+    pytest.param("hpc6a.48xlarge", 96, 12, id="hpc6a.48xlarge: 12 processes"),
+    pytest.param("hpc6id.32xlarge", 64, 8, id="hpc6id.32xlarge: 8 processes"),
+])
+def test_by_default_each_process_has_8_cores(itype, cores, procs, tmp_path, host_tools):
+    """With PROCS_PER_NODE unset, one process for every 8 cores: each on 8 consecutive cores, its communication
+    thread on the first and 7 PEs on the others, with no lscpu, and the record and NAMDRESULT say so."""
+    cpuinfo = CPUINFO_AVX2 if itype.startswith("hpc6a") else CPUINFO_AVX512
+    job = run(tmp_path, host_tools, itype=itype, builds=ALL_TARGETS, cpuinfo=cpuinfo,
+              env={"PROCS_PER_NODE": None, "SLURM_CPUS_ON_NODE": str(cores)})
+    call = started(job)
+    assert mpi_words(call)[:4] == ["-np", str(procs), "--map-by", f"ppr:{procs}:node"]
+    assert namd_words(call)[1:3] == ["+ppn", "7"]
+    assert_whole_groups(call, cores, procs)
+    assert job.lscpu == []
+    (result,) = [line for line in job.out if line.startswith("NAMDRESULT ")]
+    assert " ppn=7 " in result and result.endswith(f" procs_per_node={procs}")
+    args = recorded(job)["args"]
+    i = args.index("--metric")
+    assert args[i:i + 4] == ["--metric", f"procs_per_node={procs}", "--metric", "pes_per_proc=7"]
+
+
+@pytest.mark.parametrize("imds", ["ok", "none"])
+@pytest.mark.parametrize("value", [None, ""], ids=["unset", "empty"])
+def test_an_unset_or_empty_procs_per_node_takes_the_default(value, imds, tmp_path, host_tools):
+    """On a 192-core AMD node with no instance type too: 8 cores are a whole CCD, so lscpu is not asked."""
+    job = run(tmp_path, host_tools, imds=imds, env={"PROCS_PER_NODE": value})
+    call = started(job)
+    assert mpi_words(call)[:4] == ["-np", "24", "--map-by", "ppr:24:node"]
+    assert_whole_groups(call, 192, 24)
+    assert job.lscpu == [] and NOTE_APPLY not in job.err and NOTE_SKIP not in job.err
+
+
+def test_by_default_two_nodes_run_8_cores_per_process_with_the_efa_settings(tmp_path, host_tools):
+    job = run(tmp_path, host_tools, nodes=2, env={"PROCS_PER_NODE": None, "MODEL": "STMV"})
+    call = started(job)
+    assert mpi_words(call)[:4] == ["-np", "48", "--map-by", "ppr:24:node"]
+    assert call["efa_mr_cache"] == "0" and call["efa_medium_max"] == "0"
+    assert mpi_words(call)[-4:] == EFA_SETTINGS_PASSED
+    assert "EFA: FI_EFA_MR_CACHE_ENABLE=0 FI_EFA_INTER_MAX_MEDIUM_MESSAGE_SIZE=0" in job.out
+
+
+@pytest.mark.parametrize("cores", [36, 100])
+def test_by_default_a_node_whose_cores_are_not_a_multiple_of_8_runs_one_process(cores, tmp_path, host_tools):
+    job = run(tmp_path, host_tools, itype="c8i.96xlarge", builds=ALL_TARGETS,
+              env={"PROCS_PER_NODE": None, "SLURM_CPUS_ON_NODE": str(cores)})
+    call = started(job)
+    assert mpi_words(call)[:4] == ["-np", "1", "--map-by", "ppr:1:node"]
+    assert namd_words(call)[1:3] == ["+ppn", str(cores - 1)]
+
+
+def test_with_ppn_set_alone_the_launcher_starts_one_process_per_node(tmp_path, host_tools):
+    """PPN set and PROCS_PER_NODE unset gives one process per node, as PROCS_PER_NODE=1 does: on hpc8a.96xlarge,
+    PPN 95 then takes the 96-core flexible-cores list."""
+    job = run(tmp_path, host_tools, env={"PROCS_PER_NODE": None, "PPN": "95"})
+    call = started(job)
+    assert mpi_words(call)[:4] == ["-np", "1", "--map-by", "ppr:1:node"]
+    assert namd_words(call)[1:3] == ["+ppn", "95"]
+    assert any(line.startswith("Flexible cores: ") for line in job.out), job.out
+
+
+def test_procs_per_node_1_runs_one_process_on_the_full_node(tmp_path, host_tools):
+    call = started(run(tmp_path, host_tools, env={"PROCS_PER_NODE": "1"}))
+    assert mpi_words(call)[:4] == ["-np", "1", "--map-by", "ppr:1:node"]
+    assert namd_words(call)[1:3] == ["+ppn", "191"]
+    assert_whole_groups(call, 192, 1)
+
+
 PROCS_REFUSED = ["0", "abc", "5", "97", "192", "-2", "+2", "02"]
 
 
@@ -1166,9 +1339,12 @@ def test_more_than_one_process_takes_ppn_g_minus_1_only(tmp_path, host_tools):
     started(run(tmp_path / "95", host_tools, env={"PROCS_PER_NODE": "2", "PPN": "95"}))
 
 
-def procs_error(procs: int, node: str, on: str) -> str:
-    return (f"ERROR: PROCS_PER_NODE={procs} gives each process {192 // procs} cores, which would load the 24 CCDs of "
-            f"{node} unevenly; on {on} use PROCS_PER_NODE=1, 2, 3, 4, 6, 8, 12, 24 or 48 (see Utils/flexible-cores/)")
+def procs_error(procs: int, on: str) -> str:
+    """The refusal of a P whose groups are neither whole CCDs nor half of one: it states that rule. A full node gives
+    every CCD 8 threads whatever P is, so the message says nothing of an uneven load."""
+    return (f"ERROR: PROCS_PER_NODE={procs} gives each process {192 // procs} cores: on {on} the launcher takes only "
+            "processes whose cores are whole CCDs of 8 cores or half of one, PROCS_PER_NODE=1, 2, 3, 4, 6, 8, 12, 24 or "
+            "48 (see Utils/flexible-cores/)")
 
 
 @pytest.mark.parametrize("procs", [16, 32, 64, 96])
@@ -1176,7 +1352,7 @@ def procs_error(procs: int, node: str, on: str) -> str:
 def test_on_hpc8a_and_hpc7a_groups_that_are_neither_whole_ccds_nor_half_of_one_stop_the_job(itype, procs, tmp_path,
                                                                                             host_tools):
     job = run(tmp_path, host_tools, itype=itype, builds=ALL_TARGETS, env={"PROCS_PER_NODE": str(procs)})
-    assert_refused(job, procs_error(procs, itype, "this type"))
+    assert_refused(job, procs_error(procs, "this type"))
 
 
 @pytest.mark.parametrize("itype", FLEX_TYPES)
@@ -1200,7 +1376,7 @@ def test_on_hpc8a_and_hpc7a_48_processes_take_half_a_ccd_each(itype, tmp_path, h
 
 def test_with_no_type_lscpu_decides_for_groups_that_are_not_whole_ccds(tmp_path, host_tools):
     job = run(tmp_path / "amd", host_tools, imds="none", env={"PROCS_PER_NODE": "16", "STUB_LSCPU": "amd-192"})
-    assert_refused(job, procs_error(16, "this 192-core AMD node", "this node"))
+    assert_refused(job, procs_error(16, "this node"))
     assert NOTE_APPLY in job.err
     job = run(tmp_path / "intel", host_tools, imds="none", env={"PROCS_PER_NODE": "16", "STUB_LSCPU": "intel-192"})
     assert_whole_groups(started(job), 192, 16)
@@ -1404,13 +1580,14 @@ def recorded(job: Job) -> dict:
 
 def test_a_complete_run_is_recorded_from_its_run_directory(tmp_path, host_tools):
     """The recorder runs in the run directory, with the case, days/ns (it computes ns/day itself), NAMD's WallClock
-    time, the nodes, the cores the run used and the instance type, and the layout and kernels as a metric and a char."""
+    time, the nodes, the cores the run used and the instance type, the build's target and instruction set as chars,
+    and the layout and kernels as metrics and a char."""
     job = run(tmp_path, host_tools)
     call = recorded(job)
     (run_dir,) = job.run_dirs()
     assert call["cwd"] == str(run_dir)
-    assert call["args"] == ["--metric", "procs_per_node=1", "--metric", "pes_per_proc=191", "--char",
-                            "avx512_tiles=off"]
+    assert call["args"] == ["--char", "target_cpu=hpc8a", "--char", "isa=avx512", "--metric", "procs_per_node=1",
+                            "--metric", "pes_per_proc=191", "--char", "avx512_tiles=off"]
     env = call["env"]
     assert {k: env.get(k) for k in ("BENCHMARK_CASE", "DAYS_PER_NS", "TIME_TO_SOLUTION", "NUM_INSTANCES",
                                     "NUM_CORES", "CORES_PER_NODE", "INSTANCE_TYPE", "RUN_DIR")} == {
@@ -1438,7 +1615,8 @@ def test_the_record_counts_the_cores_the_run_used(nodes, itype, cores, env, proc
     assert call["env"]["NUM_INSTANCES"] == str(nodes)
     assert call["env"]["CORES_PER_NODE"] == str(per_node)
     assert call["env"]["NUM_CORES"] == str(nodes * per_node)
-    assert call["args"][:4] == ["--metric", f"procs_per_node={procs}", "--metric", f"pes_per_proc={pes}"]
+    i = call["args"].index("--metric")
+    assert call["args"][i:i + 4] == ["--metric", f"procs_per_node={procs}", "--metric", f"pes_per_proc={pes}"]
 
 
 @pytest.mark.parametrize("tiles, value", [("ENABLED", "on"), ("DISABLED", "off"), (None, "off")],
@@ -1446,6 +1624,24 @@ def test_the_record_counts_the_cores_the_run_used(nodes, itype, cores, env, proc
 def test_the_record_says_whether_the_avx512_tile_kernels_ran(tiles, value, tmp_path, host_tools):
     job = run(tmp_path, host_tools, env={"STUB_TILES": tiles})
     assert recorded(job)["args"][-2:] == ["--char", f"avx512_tiles={value}"]
+
+
+@pytest.mark.parametrize("itype, cores, build, cpuinfo, chars", [
+    pytest.param("hpc8a.96xlarge", "192", HPC8A_BUILD, CPUINFO_AVX512, ["target_cpu=hpc8a", "isa=avx512"],
+                 id="hpc8a, avx512"),
+    pytest.param("hpc6a.48xlarge", "96", ("3.0.2-hpc6a", {"NAMD_TARGET_CPU": "hpc6a", "NAMD_ISA": "avx2"}),
+                 CPUINFO_AVX2, ["target_cpu=hpc6a", "isa=avx2"], id="hpc6a, avx2"),
+    pytest.param("hpc8a.96xlarge", "192", ("3.0.2-hpc8a", {"NAMD_TARGET_CPU": "hpc8a"}), CPUINFO_AVX512,
+                 ["target_cpu=hpc8a"], id="a target and no instruction set"),
+    pytest.param("hpc8a.96xlarge", "192", ("3.0.2", None), CPUINFO_AVX512, [], id="neither"),
+])
+def test_the_record_names_the_builds_target_and_instruction_set(itype, cores, build, cpuinfo, chars, tmp_path,
+                                                                 host_tools):
+    """--char target_cpu and --char isa from the build's env script (NAMD_TARGET_CPU, NAMD_ISA), before the layout
+    and the kernels; an env script that sets neither adds neither."""
+    job = run(tmp_path, host_tools, itype=itype, builds=(build,), cpuinfo=cpuinfo, env={"SLURM_CPUS_ON_NODE": cores})
+    args = recorded(job)["args"]
+    assert args[:args.index("--metric")] == [word for char in chars for word in ("--char", char)]
 
 
 @pytest.mark.parametrize("rc", [1, 3])
@@ -1513,7 +1709,7 @@ def test_the_contribution_recorder_records_the_run_in_a_dry_run(tmp_path, host_t
         "time_to_solution_seconds": "12.500000", "ns_per_day": "4", "days_per_ns": "0.25", "nsteps": "1000",
         "timestep_fs": "1", "discipline": "MD", "atoms_million": "0.123456", "namd_version": "3.0.2",
         "namd_platform": "Linux-x86_64-MPI-smp", "provenance_origin": "external", "provenance_source_id": "TestOrg",
-        "procs_per_node": "1", "pes_per_proc": "191", "avx512_tiles": "on"}
+        "procs_per_node": "1", "pes_per_proc": "191", "avx512_tiles": "on", "target_cpu": "hpc8a", "isa": "avx512"}
     assert "WARN" not in job.proc.stderr and "NOTE:" not in job.proc.stderr, job.proc.stderr
     (run_dir,) = job.run_dirs()
     assert not list(run_dir.glob("*.json"))
@@ -1535,6 +1731,23 @@ def test_the_contribution_recorder_records_the_steps_dhfrs_run_command_ran(tmp_p
     assert "Info: NUMBER OF STEPS        0" in out and "TCL: Running for 1000 steps" in out, out
     item = dynamo_item(job.proc.stdout)
     assert (item["benchmark_case"], item["nsteps"]) == ("DHFR", "1000")
+    assert "WARN" not in job.proc.stderr and "NOTE:" not in job.proc.stderr, job.proc.stderr
+
+
+@pytest.mark.parametrize("procs, settings", [
+    (24, "FI_EFA_MR_CACHE_ENABLE=0 FI_EFA_INTER_MAX_MEDIUM_MESSAGE_SIZE=0"), (1, "libfabric's defaults")])
+def test_the_contribution_recorder_records_the_efa_settings_of_a_two_node_run(procs, settings, tmp_path, host_tools):
+    """The repository's recorder, in --dry-run: efa_settings whole, its = signs and spaces included."""
+    wrapper = tmp_path / "record-dryrun.sh"
+    recorder_script = REPO / "apps" / "NAMD" / "dynamodb" / "record-benchmark.sh"
+    wrapper.write_text(f'#!/bin/bash\nexec bash "{recorder_script}" --dry-run "$@"\n')
+    wrapper.chmod(0o755)
+    job = run(tmp_path, host_tools, nodes=2, env={"MODEL": "STMV", "PROCS_PER_NODE": str(procs),
+                                                  "DYNAMODB_RECORDER": str(wrapper),
+                                                  "OPERATING_SYSTEM": "Synthetic OS 1"})
+    started(job)
+    item = dynamo_item(job.proc.stdout)
+    assert (item["num_instances"], item["procs_per_node"], item["efa_settings"]) == ("2", str(procs), settings)
     assert "WARN" not in job.proc.stderr and "NOTE:" not in job.proc.stderr, job.proc.stderr
 
 # What 20STMV's run config is: the scripts' config with NAMD's plugin I/O and the js structure in place of the
@@ -1661,3 +1874,21 @@ def test_a_20stmv_config_without_its_plugin_alternative_stops_the_job_before_mpi
     assert job.proc.returncode == 1 and job.calls == []
     assert any(line.startswith("ERROR: 20stmv2fs.namd does not have the lines this launcher expects (its usePluginIO "
                                "and js structure lines, commented out): see ") for line in job.err), job.err
+
+
+def test_no_directory_to_build_20stmv_in_stops_the_job_before_anything_is_fetched(tmp_path, host_tools):
+    """With the STMV deck cached, the build directory is the job's first mktemp: when it makes none, the job stops
+    before the construction scripts are fetched, and leaves no 20STMV cache."""
+    job = run(tmp_path, host_tools, env={"MODEL": "20STMV"}, cached={"STMV": None}, mktemp_fails=True)
+    assert_not_built(job)
+    assert "ERROR: cannot make a directory to build 20STMV in, under " \
+           f"{job.base / 'benchmarks'}/ (mktemp -d)" in job.err, job.err
+    assert deck_downloads(job) == [] and psfgen_calls(job) == []
+
+
+def test_the_built_20stmv_cache_is_open_to_the_other_users_of_base_dir(tmp_path, host_tools):
+    """mktemp makes the build directory for its owner alone: the cache it becomes has mode 755."""
+    job = run(tmp_path, host_tools, env={"MODEL": "20STMV"})
+    started(job)
+    cache = job.base / "benchmarks" / "20STMV"
+    assert stat.S_IMODE(cache.stat().st_mode) == 0o755, oct(cache.stat().st_mode)

@@ -11,14 +11,15 @@
 # x86 HPC instances over EFA.
 #
 # NAMD is built on Charm++ (MPI/SMP backend over the system OpenMPI). This
-# launcher uses mpirun to start PROCS_PER_NODE processes per node (default 1),
-# each with PPN worker threads and a communication thread, so inter-node traffic
-# rides EFA through OpenMPI's libfabric provider. Single-node runs use the same
-# binary. On more than one node, with at most 8 cores per process, libfabric's
-# EFA provider copies every message larger than one packet into buffers it
-# registered at start-up, instead of registering each message's memory with the
-# device (FI_EFA_MR_CACHE_ENABLE=0, FI_EFA_INTER_MAX_MEDIUM_MESSAGE_SIZE=0; see
-# the README, "More than one node").
+# launcher uses mpirun to start PROCS_PER_NODE processes per node (by default
+# one for every 8 cores, see below), each with PPN worker threads and a
+# communication thread, so inter-node traffic rides EFA through OpenMPI's
+# libfabric provider. Single-node runs use the same binary. On more than one
+# node, with at most 8 cores per process, libfabric's EFA provider copies every
+# message larger than one packet into buffers it registered at start-up,
+# instead of registering each message's memory with the device
+# (FI_EFA_MR_CACHE_ENABLE=0, FI_EFA_INTER_MAX_MEDIUM_MESSAGE_SIZE=0; see the
+# README, "More than one node").
 #
 # Performance metric: NAMD prints `Info: Benchmark time: ... <days/ns> days/ns`.
 # The launcher extracts days/ns from the LAST such line and reports
@@ -40,8 +41,11 @@
 #   PPN         worker threads (PEs) per process   (default: the process's
 #               cores - 1; with one process per node on hpc8a.96xlarge and
 #               hpc7a.96xlarge 23, 47, 71, 95, 119, 143, 167, 191 or 192, see
+#               below). Set alone, it keeps one process per node
+#   PROCS_PER_NODE  NAMD processes per node, P     (default: one for every 8
+#               cores, or 1 when the node's cores are not a multiple of 8 or
+#               PPN is set; PROCS_PER_NODE=1 runs one process per node; see
 #               below)
-#   PROCS_PER_NODE  NAMD processes per node, P     (default 1; see below)
 #   NAMD_EXTRA_ARGS namd3 options added before the config, each a +word
 #               (for example +notiles)
 #   BASE_DIR    run-output root (absolute path)    (default /fsx/namd)
@@ -54,7 +58,7 @@ NAMD_ENV="${NAMD_ENV:-}"
 MODEL="${MODEL:-ApoA1}"
 TIMESTEPS="${TIMESTEPS:-1000}"
 PPN="${PPN:-}"
-PROCS_PER_NODE="${PROCS_PER_NODE:-1}"
+PROCS_PER_NODE="${PROCS_PER_NODE:-}"
 NAMD_EXTRA_ARGS="${NAMD_EXTRA_ARGS:-}"
 BASE_DIR="${BASE_DIR:-/fsx/namd}"
 
@@ -90,6 +94,17 @@ CORES_PER_NODE="${SLURM_CPUS_ON_NODE:-$(nproc)}"
 # SMP: PROCS_PER_NODE (P) processes per node, each with G = cores / P cores of
 # its own: a communication thread and PPN = G - 1 worker threads by default.
 # More than one process per node needs a full node: PPN is then G - 1.
+# With PROCS_PER_NODE unset, each process gets 8 cores (P = cores / 8), the
+# layout the README recommends, when the node's cores are a multiple of 8; with
+# PPN set, or another core count, the launcher starts one process per node, as
+# PROCS_PER_NODE=1 does.
+if [ -z "${PROCS_PER_NODE}" ]; then
+  if [ -z "${PPN}" ] && (( CORES_PER_NODE % 8 == 0 )); then
+    PROCS_PER_NODE=$(( CORES_PER_NODE / 8 ))
+  else
+    PROCS_PER_NODE=1
+  fi
+fi
 P="${PROCS_PER_NODE}"
 [[ "${P}" =~ ^[1-9][0-9]*$ ]] && (( P <= CORES_PER_NODE / 2 && CORES_PER_NODE % P == 0 )) \
   || fail "PROCS_PER_NODE='${P}' invalid (an integer that divides the node's ${CORES_PER_NODE} cores and leaves each process at least 2)"
@@ -139,10 +154,22 @@ source "${NAMD_ENV}"
 NAMD3="$(command -v namd3 || true)"
 [ -x "${NAMD3}" ] || fail "namd3 not on PATH after sourcing ${NAMD_ENV}"
 command -v mpirun >/dev/null 2>&1 || fail "mpirun not on PATH after sourcing ${NAMD_ENV} (env script should load the OpenMPI module)"
+CPUINFO=/proc/cpuinfo
 # An AVX-512 build would stop with an illegal instruction on a CPU without
 # AVX-512 (hpc6a), so it is refused there, before anything runs.
-if [ "${NAMD_ISA:-}" = avx512 ] && ! grep -qw avx512f /proc/cpuinfo; then
+if [ "${NAMD_ISA:-}" = avx512 ] && ! grep -qw avx512f "${CPUINFO}"; then
   fail "${NAMD_ENV} is an AVX-512 build (NAMD_ISA=avx512), and this node's CPU has no AVX-512: build TARGET_CPU=hpc6a for it, or set NAMD_ENV to that build's env script"
+fi
+# --- One hardware thread per core ----------------------------------------------
+# The launcher takes the CPUs the job has on the node (CORES_PER_NODE) as cores.
+# With simultaneous multithreading on, those CPUs are hardware threads, and
+# CPUINFO gives a socket more of them (siblings) than cores (cpu cores).
+# The job then runs as asked, with a NOTE: the README's layouts are for one
+# thread per core.
+read -r SOCKET_THREADS SOCKET_CORES <<< "$(awk -F: '/^siblings[[:space:]]*:/ && t == "" { t = $2 + 0 }
+  /^cpu cores[[:space:]]*:/ && c == "" { c = $2 + 0 } END { print t + 0, c + 0 }' "${CPUINFO}" 2>/dev/null)"
+if (( ${SOCKET_CORES:-0} > 0 && ${SOCKET_THREADS:-0} > ${SOCKET_CORES:-0} )); then
+  echo "NOTE: ${CPUINFO} shows ${SOCKET_THREADS} hardware threads per socket on ${SOCKET_CORES} cores (simultaneous multithreading): the launcher takes the ${CORES_PER_NODE} CPUs the job has on this node as cores, and the README's layouts are for one thread per core (in ParallelCluster, DisableSimultaneousMultithreading: true)" >&2
 fi
 
 # --- Cores per node on hpc8a.96xlarge and hpc7a.96xlarge --------------------
@@ -153,10 +180,11 @@ fi
 # is 23, 47, 71, 95, 119, 143, 167, 191 or 192, and any other value stops the
 # job here, before anything runs. Below a full node, the threads are pinned to
 # the flexible-cores list of PPN + 1 cores: the communication thread to its
-# first core (+commap), the worker threads to the others (+pemap). With more
-# than one process per node, each process's G cores must be whole CCDs, or half
-# of one, so that every CCD holds the same threads: P = 1, 2, 3, 4, 6, 8, 12, 24
-# or 48 (at 48, two processes of 4 cores on each CCD).
+# first core (+commap), the worker threads to the others (+pemap). More than one
+# process per node fills the node, so every CCD then holds 8 threads whatever P
+# is: the launcher takes only processes whose G cores are whole CCDs, or half of
+# one, P = 1, 2, 3, 4, 6, 8, 12, 24 or 48 (at 48, two processes of 4 cores on
+# each CCD), and any other P stops the job here.
 # With no instance type from the instance metadata, a node that lscpu shows as
 # AMD with 192 cores (sockets x cores per socket) could be either type and gets
 # the same check and lists; any other node runs with no list, with a NOTE on
@@ -204,7 +232,7 @@ esac
 MAP_ARGS=()
 if [ -n "${FLEX_NODE}" ] && (( P > 1 )); then
   (( G % 8 == 0 || G == 4 )) \
-    || fail "PROCS_PER_NODE=${P} gives each process ${G} cores, which would load the 24 CCDs of ${FLEX_NODE} unevenly; on ${FLEX_ON} use PROCS_PER_NODE=1, 2, 3, 4, 6, 8, 12, 24 or 48 (see Utils/flexible-cores/)"
+    || fail "PROCS_PER_NODE=${P} gives each process ${G} cores: on ${FLEX_ON} the launcher takes only processes whose cores are whole CCDs of 8 cores or half of one, PROCS_PER_NODE=1, 2, 3, 4, 6, 8, 12, 24 or 48 (see Utils/flexible-cores/)"
 elif [ -n "${FLEX_NODE}" ]; then
   case "${PPN}" in
     191|192) ;;   # the whole node
@@ -239,6 +267,7 @@ echo "==========================================================================
 
 # --- EFA verification (multi-node) ---------------------------------------
 echo "=== EFA / Charm++ backend sanity ==="
+EFA_CHARS=()   # the record's efa_settings: none on one node
 if [ "${NODES}" -gt 1 ]; then
   fi_info -p efa -t FI_EP_RDM > /tmp/fi_efa.$$ 2>&1
   rc=$?
@@ -285,14 +314,21 @@ if [ "${NODES}" -gt 1 ]; then
     EFA_PASS+=( -x FI_EFA_INTER_MAX_MEDIUM_MESSAGE_SIZE )
   fi
   if [ -n "${MR_CACHE}" ] && [ -n "${MEDIUM_MAX}" ]; then
-    echo "EFA: FI_EFA_MR_CACHE_ENABLE=${MR_CACHE} FI_EFA_INTER_MAX_MEDIUM_MESSAGE_SIZE=${MEDIUM_MAX}"
+    EFA_SETTINGS="FI_EFA_MR_CACHE_ENABLE=${MR_CACHE} FI_EFA_INTER_MAX_MEDIUM_MESSAGE_SIZE=${MEDIUM_MAX}"
+    echo "EFA: ${EFA_SETTINGS}"
   elif [ -n "${MR_CACHE}" ]; then
-    echo "EFA: FI_EFA_MR_CACHE_ENABLE=${MR_CACHE}, and FI_EFA_INTER_MAX_MEDIUM_MESSAGE_SIZE at libfabric's default"
+    EFA_SETTINGS="FI_EFA_MR_CACHE_ENABLE=${MR_CACHE}"
+    echo "EFA: ${EFA_SETTINGS}, and FI_EFA_INTER_MAX_MEDIUM_MESSAGE_SIZE at libfabric's default"
   elif [ -n "${MEDIUM_MAX}" ]; then
-    echo "EFA: FI_EFA_INTER_MAX_MEDIUM_MESSAGE_SIZE=${MEDIUM_MAX}, and FI_EFA_MR_CACHE_ENABLE at libfabric's default"
+    EFA_SETTINGS="FI_EFA_INTER_MAX_MEDIUM_MESSAGE_SIZE=${MEDIUM_MAX}"
+    echo "EFA: ${EFA_SETTINGS}, and FI_EFA_MR_CACHE_ENABLE at libfabric's default"
   else
+    EFA_SETTINGS="libfabric's defaults"
     echo "EFA: libfabric's defaults (each process has ${G} cores; the launcher sets FI_EFA_MR_CACHE_ENABLE=0 and FI_EFA_INTER_MAX_MEDIUM_MESSAGE_SIZE=0 with 8 or fewer)"
   fi
+  # The run's record names the settings passed, or libfabric's defaults (see the
+  # end of this script).
+  EFA_CHARS=( --char "efa_settings=${EFA_SETTINGS}" )
 else
   echo "single node — local SMP run, EFA not required"
 fi
@@ -317,12 +353,14 @@ CONF="${DECK_CONF[${MODEL}]}"
 # fetch_deck <what> <url> <dir>: download a tarball and put its files (not the
 # downloaded archive) into <dir>, which it creates. The decks extract into a
 # subdirectory (apoa1/, f1atpase/, stmv/, dhfr_gpu/ or stmv_sc14/), whose files
-# are flattened into <dir>. A failed download removes <dir> and stops the job.
+# are flattened into <dir>. A failed download, or no temporary directory to
+# download into, removes <dir> and stops the job.
 fetch_deck() {
   local what="$1" url="$2" dir="$3" tmp
   echo "==> fetching ${what} from ${url}"
   mkdir -p "${dir}"
-  tmp="$(mktemp -d)"
+  tmp="$(mktemp -d)" \
+    || { rm -rf "${dir}"; fail "cannot make a temporary directory to download ${what} into (mktemp -d)"; }
   if curl -fsSL --max-time 600 --retry 3 -o "${tmp}/deck.tar.gz" "${url}"; then
     mkdir "${tmp}/deck"
     tar xzf "${tmp}/deck.tar.gz" -C "${tmp}/deck"
@@ -344,7 +382,8 @@ fetch_deck() {
 # namd3), and keeps the result, with the scripts and STMV's parameter file, in
 # ${BASE_DIR}/benchmarks/20STMV/. It builds in a directory of its own and moves
 # it into place only once psfgen has written both files, so a cache that holds
-# 20stmv2fs.namd holds the whole system.
+# 20stmv2fs.namd holds the whole system. The cache's directory gets mode 755, so
+# that the other users of a shared BASE_DIR can run 20STMV from it too.
 build_20stmv() {
   local stmv="${BASE_DIR}/benchmarks/STMV" psfgen build
   psfgen="$(command -v psfgen || true)"
@@ -353,7 +392,8 @@ build_20stmv() {
   [ -s "${stmv}/stmv.psf" ] && [ -s "${stmv}/stmv.pdb" ] && [ -s "${stmv}/par_all27_prot_na.inp" ] \
     || fail "the STMV deck in ${stmv} has no stmv.psf, stmv.pdb or par_all27_prot_na.inp, which 20STMV is built from; delete ${stmv} to fetch it again"
   mkdir -p "${BASE_DIR}/benchmarks"
-  build="$(mktemp -d "${BASE_DIR}/benchmarks/.20STMV-build.XXXXXX")"
+  build="$(mktemp -d "${BASE_DIR}/benchmarks/.20STMV-build.XXXXXX")" \
+    || fail "cannot make a directory to build 20STMV in, under ${BASE_DIR}/benchmarks/ (mktemp -d)"
   fetch_deck "the 20STMV construction scripts" "${STMV20_KIT_URL}" "${build}"
   if [ ! -s "${build}/make_5x2x2stmv.pgn" ] || [ ! -s "${build}/${CONF}" ]; then
     rm -rf "${build}"
@@ -369,6 +409,8 @@ build_20stmv() {
     fail "psfgen did not write 20STMV's 5x2x2stmv.js and 5x2x2stmv.coor (the end of its log is above)"
   fi
   rm -f "${build}/stmv.psf" "${build}/stmv.pdb"
+  # mktemp made the directory for its owner alone (mode 700).
+  chmod u=rwx,go=rx "${build}"
   # Another job may have built it meanwhile: then its system is kept.
   if ! mv -T "${build}" "${CACHE_DIR}" 2>/dev/null; then
     rm -rf "${build}"
@@ -534,16 +576,24 @@ echo "NAMDRESULT model=${MODEL} nodes=${NODES} ppn=${PPN} instance=${INSTANCE_TY
 # ns/day), NAMD's WallClock time, the nodes and the cores the run used
 # (PROCS_PER_NODE x (PPN + 1) per node, at most the node's cores), and what
 # makes runs comparable, under the names the dataset gives them: the processes
-# per node (procs_per_node), the worker threads per process (pes_per_proc), and
+# per node (procs_per_node), the worker threads per process (pes_per_proc),
 # whether NAMD's AVX-512 tile-list kernels ran (avx512_tiles: on when namd.out
-# says they are ENABLED). A recorder problem never changes the job's exit
+# says they are ENABLED), and the build's target and instruction set (target_cpu
+# and isa: NAMD_TARGET_CPU and NAMD_ISA, which the env script of a build made by
+# build_namd_x86.sbatch sets). A recorder problem never changes the job's exit
 # status: a NOTE says so. Point DYNAMODB_RECORDER at the recorder if it is not
 # found from the submit directory, and set SOURCE=<YourOrg> to tag your
 # contributions. See apps/NAMD/dynamodb/README.md and apps/BENCHMARK-RECORDERS.md.
+# On more than one node the launcher also hands the recorder the EFA settings it
+# passed, as the EFA line names them, or libfabric's defaults (efa_settings).
 REC_CORES=$(( P * (PPN + 1) ))
 if (( REC_CORES > CORES_PER_NODE )); then REC_CORES="${CORES_PER_NODE}"; fi
 TILES=off
 if grep -q 'AVX-512 TILES OPTIMIZATIONS: ENABLED' namd.out; then TILES=on; fi
+# An env script that sets neither NAMD_TARGET_CPU nor NAMD_ISA adds neither.
+BUILD_CHARS=()
+[ -z "${NAMD_TARGET_CPU:-}" ] || BUILD_CHARS+=( --char "target_cpu=${NAMD_TARGET_CPU}" )
+[ -z "${NAMD_ISA:-}" ] || BUILD_CHARS+=( --char "isa=${NAMD_ISA}" )
 RECORDER="${DYNAMODB_RECORDER:-}"
 for cand in "${RECORDER}" \
             "${SLURM_SUBMIT_DIR:-.}/../dynamodb/record-benchmark.sh" \
@@ -554,8 +604,9 @@ done
 if [ -n "${RECORDER}" ] && [ -x "${RECORDER}" ]; then
   BENCHMARK_CASE="${MODEL}" DAYS_PER_NS="${DAYS_PER_NS}" TIME_TO_SOLUTION="${WALLCLOCK}" \
   NUM_INSTANCES="${NODES}" NUM_CORES="$(( NODES * REC_CORES ))" CORES_PER_NODE="${REC_CORES}" \
-  INSTANCE_TYPE="${INSTANCE_TYPE}" RUN_DIR="${WORK}" "${RECORDER}" \
+  INSTANCE_TYPE="${INSTANCE_TYPE}" RUN_DIR="${WORK}" "${RECORDER}" ${BUILD_CHARS[@]+"${BUILD_CHARS[@]}"} \
       --metric "procs_per_node=${P}" --metric "pes_per_proc=${PPN}" --char "avx512_tiles=${TILES}" \
+      ${EFA_CHARS[@]+"${EFA_CHARS[@]}"} \
     || echo "NOTE: benchmark recorder failed (non-fatal); the solve was unaffected." >&2
 else
   echo "NOTE: benchmark recorder not found; set DYNAMODB_RECORDER=/path/to/record-benchmark.sh to record." >&2

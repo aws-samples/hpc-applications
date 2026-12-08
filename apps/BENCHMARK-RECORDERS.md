@@ -147,12 +147,15 @@ list can be composed).
 | **ANSYS Mechanical** | FEA / structural | `--time-to-solution` (MAPDL's `Elapsed Time (sec)`; the sbatch also records `wall_clock_seconds`) | `--mdofs` (or `MDOFS`) | `--solver-type` (or `SOLVER_TYPE`): `sparse-direct-nonsymmetric`, `sparse-direct-symmetric`, `sparse-direct-complex`, `jcg-iterative`, `pcg-iterative`; `--analysis-type`; `--char memory_mode=InCore\|OutOfCore` (the sbatch records it from MAPDL's `Memory Option:` line, and `unknown` for an output without that line) |
 | **LS-DYNA / OptiStruct / OpenRadioss** | FEA / structural | `--time-to-solution` | see `--help` | see `--help` |
 | **LAMMPS** | MD | `--time-to-solution` (the launchers pass LAMMPS's `Loop time`), `--timesteps-per-sec` | `--atoms-million` | `--case` (the `MODEL`), `--char scale=<SCALE>`, `--char timesteps=<N>` (the timesteps LAMMPS ran), `--metric atom_steps_per_sec=<X>` |
-| **NAMD** | MD | `--time-to-solution` (the launcher passes NAMD's `WallClock:` time), `--days-per-ns` (the last `Benchmark time:` line's; the recorder records ns/day = 1 / days/ns unless `--ns-per-day` is given) | `--atoms-million` (or the `Info: <N> ATOMS` line of `namd.out`) | `--case` (the `MODEL`); the recorder reads `nsteps`, `timestep_fs`, `namd_version` and `namd_platform` from `namd.out`, and `x86/namd-benchmark.sbatch` passes the processes per node, the worker threads per process and whether NAMD's AVX-512 tile-list kernels ran (`--metric procs_per_node=<P> --metric pes_per_proc=<PPN> --char avx512_tiles=on\|off`) |
+| **NAMD** | MD | `--time-to-solution` (the launcher passes NAMD's `WallClock:` time), `--days-per-ns` (the last `Benchmark time:` line's; the recorder records ns/day = 1 / days/ns unless `--ns-per-day` is given) | `--atoms-million` (or the `Info: <N> ATOMS` line of `namd.out`) | `--case` (the `MODEL`); the recorder reads `nsteps`, `timestep_fs`, `namd_version` and `namd_platform` from `namd.out`, and `x86/namd-benchmark.sbatch` passes the processes per node, the worker threads per process, whether NAMD's AVX-512 tile-list kernels ran and the build's target and instruction set (`--metric procs_per_node=<P> --metric pes_per_proc=<PPN> --char avx512_tiles=on\|off --char target_cpu=<TARGET_CPU> --char isa=avx512\|avx2`) |
 
 > For Fluent, if you omit `--time-to-solution` but pass `--time-per-iteration`
 > and `--num-iterations`, total solve time is computed as their product.
 > For anything without a dedicated flag, use `--metric name=value` (numbers) and
 > `--char name=value` (strings).
+> For NAMD, on more than one node `x86/namd-benchmark.sbatch` also passes the
+> EFA settings it gave NAMD's processes (`--char "efa_settings=<settings>"`, the
+> settings as the job log's `EFA:` line names them, or `libfabric's defaults`).
 
 ---
 
