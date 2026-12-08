@@ -73,11 +73,9 @@
 #                  (GPU_COUNT=0, GPU_COUNT=9, GPU_COUNT=GPUs+1) before
 #                  launching the sweep:
 #
-#                    sbatch -p g6e --nodes=1 --gres=gpu:1 \
-#                      --export=ALL,MODEL=RNAse,GPU_COUNT=1 \
+#                    MODEL=RNAse GPU_COUNT=1 sbatch -p g6e --nodes=1 --gres=gpu:1 \
 #                      /fsx/gromacs/scripts/GPU/gromacs-benchmark.sbatch
-#                    sbatch -p p5 --nodes=1 --gres=gpu:8 \
-#                      --export=ALL,MODEL=benchMEM,GPU_COUNT=8 \
+#                    MODEL=benchMEM GPU_COUNT=8 sbatch -p p5 --nodes=1 --gres=gpu:8 \
 #                      /fsx/gromacs/scripts/GPU/gromacs-benchmark.sbatch
 #                    # then check resulting slurm logs for non-zero ns/day
 #                    # values, the "GPU topology:" classification line, and
@@ -171,12 +169,11 @@ for partition in "${PARTITIONS[@]}"; do
         for model in "${MODELS[@]}"; do
             for ((r=1; r<=REPLICATES; r++)); do
                 name="gmx-${partition}-${model}-${gpus}G-r${r}"
-                jid=$(sbatch \
+                jid=$(MODEL="${model}" GPU_COUNT="${gpus}" GROMACS_TAG="${GROMACS_TAG}" sbatch \
                     -p "${partition}" \
                     --nodes=1 \
                     --gres="gpu:${gpus}" \
                     --job-name="${name}" \
-                    --export="ALL,MODEL=${model},GPU_COUNT=${gpus},GROMACS_TAG=${GROMACS_TAG}" \
                     --parsable \
                     "${CLUSTER_BENCH}")
                 printf '  submitted %-40s -> jobid %s\n' "${name}" "${jid}"
@@ -202,38 +199,38 @@ echo "pipeline can disambiguate g6e (sm_89) from p5 (sm_90)."
 # if you'd rather paste lines into a terminal than run this whole script):
 #
 #   # g6e (L40S, sm_89) — single-node multi-GPU Thread_MPI
-#   sbatch -p g6e --nodes=1 --gres=gpu:1 \
-#       --export=ALL,MODEL=benchMEM,GPU_COUNT=1   "${CLUSTER_BENCH}"   # x2
-#   sbatch -p g6e --nodes=1 --gres=gpu:1 \
-#       --export=ALL,MODEL=benchPEP-h,GPU_COUNT=1 "${CLUSTER_BENCH}"   # x2
-#   sbatch -p g6e --nodes=1 --gres=gpu:2 \
-#       --export=ALL,MODEL=benchMEM,GPU_COUNT=2   "${CLUSTER_BENCH}"   # x2
-#   sbatch -p g6e --nodes=1 --gres=gpu:2 \
-#       --export=ALL,MODEL=benchPEP-h,GPU_COUNT=2 "${CLUSTER_BENCH}"   # x2
-#   sbatch -p g6e --nodes=1 --gres=gpu:4 \
-#       --export=ALL,MODEL=benchMEM,GPU_COUNT=4   "${CLUSTER_BENCH}"   # x2
-#   sbatch -p g6e --nodes=1 --gres=gpu:4 \
-#       --export=ALL,MODEL=benchPEP-h,GPU_COUNT=4 "${CLUSTER_BENCH}"   # x2
-#   sbatch -p g6e --nodes=1 --gres=gpu:8 \
-#       --export=ALL,MODEL=benchMEM,GPU_COUNT=8   "${CLUSTER_BENCH}"   # x2
-#   sbatch -p g6e --nodes=1 --gres=gpu:8 \
-#       --export=ALL,MODEL=benchPEP-h,GPU_COUNT=8 "${CLUSTER_BENCH}"   # x2
+#   MODEL=benchMEM GPU_COUNT=1 sbatch -p g6e --nodes=1 --gres=gpu:1 \
+#       "${CLUSTER_BENCH}"   # x2
+#   MODEL=benchPEP-h GPU_COUNT=1 sbatch -p g6e --nodes=1 --gres=gpu:1 \
+#       "${CLUSTER_BENCH}"   # x2
+#   MODEL=benchMEM GPU_COUNT=2 sbatch -p g6e --nodes=1 --gres=gpu:2 \
+#       "${CLUSTER_BENCH}"   # x2
+#   MODEL=benchPEP-h GPU_COUNT=2 sbatch -p g6e --nodes=1 --gres=gpu:2 \
+#       "${CLUSTER_BENCH}"   # x2
+#   MODEL=benchMEM GPU_COUNT=4 sbatch -p g6e --nodes=1 --gres=gpu:4 \
+#       "${CLUSTER_BENCH}"   # x2
+#   MODEL=benchPEP-h GPU_COUNT=4 sbatch -p g6e --nodes=1 --gres=gpu:4 \
+#       "${CLUSTER_BENCH}"   # x2
+#   MODEL=benchMEM GPU_COUNT=8 sbatch -p g6e --nodes=1 --gres=gpu:8 \
+#       "${CLUSTER_BENCH}"   # x2
+#   MODEL=benchPEP-h GPU_COUNT=8 sbatch -p g6e --nodes=1 --gres=gpu:8 \
+#       "${CLUSTER_BENCH}"   # x2
 #
 #   # p5 (H100, sm_90) — same shape, NVSwitch all-to-all topology
-#   sbatch -p p5 --nodes=1 --gres=gpu:1 \
-#       --export=ALL,MODEL=benchMEM,GPU_COUNT=1   "${CLUSTER_BENCH}"   # x2
-#   sbatch -p p5 --nodes=1 --gres=gpu:1 \
-#       --export=ALL,MODEL=benchPEP-h,GPU_COUNT=1 "${CLUSTER_BENCH}"   # x2
-#   sbatch -p p5 --nodes=1 --gres=gpu:2 \
-#       --export=ALL,MODEL=benchMEM,GPU_COUNT=2   "${CLUSTER_BENCH}"   # x2
-#   sbatch -p p5 --nodes=1 --gres=gpu:2 \
-#       --export=ALL,MODEL=benchPEP-h,GPU_COUNT=2 "${CLUSTER_BENCH}"   # x2
-#   sbatch -p p5 --nodes=1 --gres=gpu:4 \
-#       --export=ALL,MODEL=benchMEM,GPU_COUNT=4   "${CLUSTER_BENCH}"   # x2
-#   sbatch -p p5 --nodes=1 --gres=gpu:4 \
-#       --export=ALL,MODEL=benchPEP-h,GPU_COUNT=4 "${CLUSTER_BENCH}"   # x2
-#   sbatch -p p5 --nodes=1 --gres=gpu:8 \
-#       --export=ALL,MODEL=benchMEM,GPU_COUNT=8   "${CLUSTER_BENCH}"   # x2
-#   sbatch -p p5 --nodes=1 --gres=gpu:8 \
-#       --export=ALL,MODEL=benchPEP-h,GPU_COUNT=8 "${CLUSTER_BENCH}"   # x2
+#   MODEL=benchMEM GPU_COUNT=1 sbatch -p p5 --nodes=1 --gres=gpu:1 \
+#       "${CLUSTER_BENCH}"   # x2
+#   MODEL=benchPEP-h GPU_COUNT=1 sbatch -p p5 --nodes=1 --gres=gpu:1 \
+#       "${CLUSTER_BENCH}"   # x2
+#   MODEL=benchMEM GPU_COUNT=2 sbatch -p p5 --nodes=1 --gres=gpu:2 \
+#       "${CLUSTER_BENCH}"   # x2
+#   MODEL=benchPEP-h GPU_COUNT=2 sbatch -p p5 --nodes=1 --gres=gpu:2 \
+#       "${CLUSTER_BENCH}"   # x2
+#   MODEL=benchMEM GPU_COUNT=4 sbatch -p p5 --nodes=1 --gres=gpu:4 \
+#       "${CLUSTER_BENCH}"   # x2
+#   MODEL=benchPEP-h GPU_COUNT=4 sbatch -p p5 --nodes=1 --gres=gpu:4 \
+#       "${CLUSTER_BENCH}"   # x2
+#   MODEL=benchMEM GPU_COUNT=8 sbatch -p p5 --nodes=1 --gres=gpu:8 \
+#       "${CLUSTER_BENCH}"   # x2
+#   MODEL=benchPEP-h GPU_COUNT=8 sbatch -p p5 --nodes=1 --gres=gpu:8 \
+#       "${CLUSTER_BENCH}"   # x2
 # ---------------------------------------------------------------------------

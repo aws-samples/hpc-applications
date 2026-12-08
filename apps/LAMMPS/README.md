@@ -26,7 +26,7 @@ sbatch x86/build_lammps_x86.sbatch
 
 GCC 11.5 doesn't know `znver5`, so Zen 5 (hpc8a) is compiled with `-mtune=znver4` — AVX-512 is still emitted and the binary runs at full speed on Zen 5. We only miss a handful of Zen 5-only scheduling tweaks.
 
-Override via `--export=ALL,...`:
+Override in the job's environment (`VAR=value sbatch ...`):
 
 | Variable | Default | Description |
 |----------|---------|-------------|
@@ -54,8 +54,8 @@ sbatch -p hpc7g --ntasks-per-node=64 \
   Arm/build_lammps_arm.sbatch
 
 # Graviton4 (m8g.48xlarge, 192 cores) — OpenMPI 5 required for 192 rpn
-sbatch -p m8g --ntasks-per-node=192 \
-  --export=ALL,OMPI_VERSION=5 Arm/build_lammps_arm.sbatch
+OMPI_VERSION=5 sbatch -p m8g --ntasks-per-node=192 \
+  Arm/build_lammps_arm.sbatch
 ```
 
 Install locations (named after the detected target + OpenMPI generation):
@@ -66,7 +66,7 @@ Install locations (named after the detected target + OpenMPI generation):
 | Graviton3E | 5.0.9 | `/fsx/lammps/aarch64-graviton3-ompi5` | `aarch64-graviton3-ompi5/lammps-<tag>-ompi5-env.sh` |
 | Graviton4 | 5.0.9 | `/fsx/lammps/aarch64-graviton4-ompi5` | `aarch64-graviton4-ompi5/lammps-<tag>-ompi5-env.sh` |
 
-Override via `--export=ALL,...`:
+Override in the job's environment (`VAR=value sbatch ...`):
 
 | Variable | Default | Description |
 |----------|---------|-------------|
@@ -121,13 +121,11 @@ sbatch --nodes=1 x86/lammps-benchmark.sbatch
 
 # Replicated rhodopsin (SCALE=4) scaling sweep on hpc8a
 for N in 1 2 4 8; do
-  sbatch --nodes=$N --export=ALL,MODEL=rhodo_scaled \
-    x86/lammps-benchmark.sbatch
+  MODEL=rhodo_scaled sbatch --nodes=$N x86/lammps-benchmark.sbatch
 done
 
 # EAM on hpc7a, 4 nodes, with 8x the default atoms (SCALE=8) and an eighth of its timesteps
-sbatch -p hpc7a --ntasks-per-node=192 --nodes=4 \
-  --export=ALL,MODEL=eam,SCALE=8,TIMESTEPS=3750 \
+MODEL=eam SCALE=8 TIMESTEPS=3750 sbatch -p hpc7a --ntasks-per-node=192 --nodes=4 \
   x86/lammps-benchmark.sbatch
 ```
 
@@ -137,14 +135,12 @@ The Arm launcher has the same defaults, which were sized on the 192-core x86 nod
 
 ```bash
 # Graviton3E (hpc7g) — LJ, 1 node
-sbatch -p hpc7g --ntasks-per-node=64 --nodes=1 \
-  --export=ALL,LAMMPS_ENV=/fsx/lammps/aarch64-graviton3/lammps-stable_2Aug2023_update3-env.sh \
-  Arm/lammps-benchmark.sbatch
+LAMMPS_ENV=/fsx/lammps/aarch64-graviton3/lammps-stable_2Aug2023_update3-env.sh \
+  sbatch -p hpc7g --ntasks-per-node=64 --nodes=1 Arm/lammps-benchmark.sbatch
 
 # Graviton4 (m8g) — Rhodopsin, 4 nodes
-sbatch -p m8g --ntasks-per-node=192 --nodes=4 \
-  --export=ALL,MODEL=rhodo_scaled,LAMMPS_ENV=/fsx/lammps/aarch64-graviton4-ompi5/lammps-stable_2Aug2023_update3-ompi5-env.sh \
-  Arm/lammps-benchmark.sbatch
+MODEL=rhodo_scaled LAMMPS_ENV=/fsx/lammps/aarch64-graviton4-ompi5/lammps-stable_2Aug2023_update3-ompi5-env.sh \
+  sbatch -p m8g --ntasks-per-node=192 --nodes=4 Arm/lammps-benchmark.sbatch
 ```
 
 All benchmark launchers:
@@ -172,6 +168,10 @@ On `hpc8a.96xlarge` and `hpc7a.96xlarge` the x86 launcher takes 24, 48, 72, 96, 
 | `EFA_VERBOSE` | `0` | Set to `1` to add `--mca mtl_base_verbose 5 --mca pml_base_verbose 5` — useful once to confirm the EFA path, very noisy |
 
 To record each successful run to a centralised DynamoDB table, see [`dynamodb/`](dynamodb/) — the launchers ship with the recorder block commented out so DynamoDB is opt-in.
+
+### Passing settings
+
+Pass the settings above in the job's environment, as the examples do (`MODEL=rhodo_scaled sbatch ...`): sbatch passes its environment to the job. With an `--export` list instead (`sbatch --export=ALL,MODEL=rhodo_scaled ...`, or any other value but `ALL` or `NIL`, `NONE` included), Slurm loads your login environment on the job's first node with `su - <user>`, which opens and closes a systemd-logind session there. On nodes where systemd-logind removes a user's IPC objects once the user's last session has ended (`RemoveIPC=yes`, its default), your files in `/dev/shm` on that node are removed about 10 seconds later ([logind.conf](https://www.freedesktop.org/software/systemd/man/latest/logind.conf.html), `RemoveIPC=` and `UserStopDelaySec=`), including the shared memory that MPI creates for the ranks on the node. So before LAMMPS starts, the x86 and Arm benchmark launchers wait while systemd-logind closes such a session (`loginctl show-user <uid> -p State` reads `closing`), at most 30 seconds, and print how long they waited; with no such session they do not wait.
 
 ## Performance
 
@@ -214,7 +214,7 @@ Key takeaways:
 
 ### Arm — Graviton3E (c7gn) vs Graviton4 (m8g)
 
-These runs measured the decks' own 100-step loop: the Lennard-Jones melt deck (`in.lj`) at `SCALE=4` (2,048,000 atoms) for 100 timesteps, pure MPI (1 OpenMP thread per rank), compared on the LAMMPS-reported `Loop time` (the mean of 3 runs per point), which leaves the start-up out. To run the same, add `SCALE=4,TIMESTEPS=100` to `--export`.
+These runs measured the decks' own 100-step loop: the Lennard-Jones melt deck (`in.lj`) at `SCALE=4` (2,048,000 atoms) for 100 timesteps, pure MPI (1 OpenMP thread per rank), compared on the LAMMPS-reported `Loop time` (the mean of 3 runs per point), which leaves the start-up out. To run the same, set `SCALE=4 TIMESTEPS=100` in the job's environment (`SCALE=4 TIMESTEPS=100 sbatch ... Arm/lammps-benchmark.sbatch`).
 
 The Graviton3E runs used `c7gn.16xlarge`, which EC2 lists with the same 64 cores, clock, memory and EFA network bandwidth as `hpc7g.16xlarge`, and the OpenMPI 4.1.7 build (`-mcpu=neoverse-v1`); the Graviton4 runs used `m8g.48xlarge` and the OpenMPI 5.0.9 build (`-mcpu=neoverse-v2`), which Graviton4 needs at 192 rpn (see [Which OpenMPI version?](#which-openmpi-version)). c7gn runs 64 ranks/node; m8g runs 192 ranks/node. Performance is normalised to a single `c7gn.16xlarge` node — higher is better.
 

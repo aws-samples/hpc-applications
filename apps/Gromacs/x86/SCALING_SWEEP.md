@@ -50,8 +50,7 @@ without any code changes:
   `sbatch` command line:
 
   ```bash
-  sbatch -p hpc7a --constraint=hpc7a-96xlarge --nodes=1 \
-      --export=ALL,MODEL=RNAse \
+  MODEL=RNAse sbatch -p hpc7a --constraint=hpc7a-96xlarge --nodes=1 \
       /fsx/gromacs/scripts/x86/gromacs-benchmark.sbatch
   ```
 

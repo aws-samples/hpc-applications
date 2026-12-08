@@ -27,6 +27,8 @@ Pick a script depending on whether you want to run a benchmark or a journal file
 
 IntelMPI and OpenMPI deliver similar performance on AWS EFA for Fluent (within ~1% on the `f1_racecar_140m` benchmark on hpc8a at 2 and 10 nodes). IntelMPI is the most mature path and the default recommendation. OpenMPI is a solid alternative — useful when you prefer a non-proprietary stack or need a specific OpenMPI feature.
 
+Pass settings to these scripts in the job's environment, as in `OMPI_VARIANT=ompi4 sbatch x86/Fluent.OMPI.sbatch ...`: sbatch passes its environment to the job. With an `--export` list instead (`sbatch --export=ALL,OMPI_VARIANT=ompi4 ...`, or any other value but `ALL` or `NIL`, `NONE` included), Slurm loads your login environment on the job's first node with `su - <user>`, which opens and closes a systemd-logind session there. On nodes where systemd-logind removes a user's IPC objects once the user's last session has ended (`RemoveIPC=yes`, its default), your files in `/dev/shm` on that node are removed about 10 seconds later ([logind.conf](https://www.freedesktop.org/software/systemd/man/latest/logind.conf.html), `RemoveIPC=` and `UserStopDelaySec=`), including the shared memory that MPI creates for the ranks on the node. So before Fluent starts its MPI processes, each of these scripts waits while systemd-logind closes such a session (`loginctl show-user <uid> -p State` reads `closing`), at most 30 seconds, and prints how long it waited; with no such session it does not wait.
+
 # Installation
 
 Fluent runs on Linux and Windows. This repo ships a Linux install script:

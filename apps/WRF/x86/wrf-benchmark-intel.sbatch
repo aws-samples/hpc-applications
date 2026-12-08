@@ -137,6 +137,24 @@ ulimit -s unlimited
 get_timestamp() { date +%s.%N; }
 elapsed_seconds() { echo "$2 $1" | awk '{printf "%.2f", $1 - $2}'; }
 
+# Wait while systemd-logind closes this user's session, before WRF starts:
+# lib/wrf-logind-wait.sh, whose header says why. Point WRF_LOGIND_WAIT_LIB at
+# it if it isn't found automatically.
+_wait_lib="${WRF_LOGIND_WAIT_LIB:-}"
+for _c in "${_wait_lib}" \
+          "${SLURM_SUBMIT_DIR:-.}/../lib/wrf-logind-wait.sh" \
+          "${SLURM_SUBMIT_DIR:-.}/lib/wrf-logind-wait.sh" \
+          "${SLURM_SUBMIT_DIR:-.}/apps/WRF/lib/wrf-logind-wait.sh"; do
+    if [ -n "${_c}" ] && [ -r "${_c}" ]; then _wait_lib="${_c}"; break; fi
+done
+# shellcheck source=../lib/wrf-logind-wait.sh
+if [ -n "${_wait_lib}" ] && [ -r "${_wait_lib}" ] && . "${_wait_lib}" \
+        && declare -F wrf_wait_logind > /dev/null; then
+    wrf_wait_logind
+else
+    echo "NOTE: lib/wrf-logind-wait.sh not found, so no wait while systemd-logind closes this user's session; set WRF_LOGIND_WAIT_LIB=/path/to/apps/WRF/lib/wrf-logind-wait.sh." >&2
+fi
+
 # ---------------------------------------------------------------------------
 # Run WRF
 # ---------------------------------------------------------------------------

@@ -84,9 +84,8 @@ To use a staged compiler:
 
 ```bash
 sudo dnf install -y gcc14 gcc14-c++ gcc14-gfortran
-sbatch -p <c9g-partition> \
-       --export=ALL,QE_CC=gcc-14,QE_CXX=g++-14,QE_FC=gfortran-14 \
-       Arm/build_qe_arm.sbatch
+QE_CC=gcc-14 QE_CXX=g++-14 QE_FC=gfortran-14 \
+       sbatch -p <c9g-partition> Arm/build_qe_arm.sbatch
 ```
 
 Configure-time feature probes (ELPA, MPI test programs) execute the code they
@@ -325,11 +324,11 @@ The launcher ([`Arm/qe-benchmark.sbatch`](Arm/qe-benchmark.sbatch)):
 sbatch -p <graviton-partition> Arm/qe-benchmark.sbatch
 
 # Fixed rank count (e.g. scaling study point)
-sbatch -p <graviton-partition> --export=ALL,NTASKS=32 Arm/qe-benchmark.sbatch
+NTASKS=32 sbatch -p <graviton-partition> Arm/qe-benchmark.sbatch
 
 # k-point pools: AUSURF112 reduces to 2 irreducible k-points, so -npool 2 is
 # worth testing when memory allows (each pool replicates the real-space arrays)
-sbatch -p <graviton-partition> --export=ALL,NPOOL=2 Arm/qe-benchmark.sbatch
+NPOOL=2 sbatch -p <graviton-partition> Arm/qe-benchmark.sbatch
 ```
 
 ---
@@ -417,7 +416,7 @@ Two consequences worth being explicit about:
    to it. To reproduce the measured configuration exactly, pin the target:
 
    ```bash
-   sbatch -p <c9g-partition> --export=ALL,TARGET=graviton4 Arm/build_qe_arm.sbatch
+   TARGET=graviton4 sbatch -p <c9g-partition> Arm/build_qe_arm.sbatch
    ```
 
    (`TARGET=graviton4` selects `-mcpu=neoverse-v2`; the resulting binary installs
@@ -539,3 +538,20 @@ manifest, not to the DynamoDB recorder.
 | `NTASKS` | all physical cores | benchmark | MPI rank count (x86 launcher counts physical cores, not vCPUs) |
 | `NPOOL` | `1` | benchmark | k-point pools (`pw.x -npool`); must divide `NTASKS` |
 | `QE_SKIP_MANIFEST_CHECK` | `0` | benchmark | Set to `1` to run a `pw.x` that has no `build-manifest.json` beside it (i.e. one whose banner check never passed). Off by default so the build-time guarantee holds at run time |
+
+## Passing settings
+
+Pass the settings above in the job's environment, as the examples do
+(`NTASKS=32 sbatch ...`): sbatch passes its environment to the job.
+With an `--export` list instead (`sbatch --export=ALL,NTASKS=32 ...`, or any
+other value but `ALL` or `NIL`, `NONE` included), Slurm loads your login
+environment on the job's first node with `su - <user>`, which opens and closes
+a systemd-logind session there. On nodes where systemd-logind removes a user's
+IPC objects once the user's last session has ended (`RemoveIPC=yes`, its
+default), your files in `/dev/shm` on that node are removed about 10 seconds
+later ([logind.conf](https://www.freedesktop.org/software/systemd/man/latest/logind.conf.html),
+`RemoveIPC=` and `UserStopDelaySec=`), including the shared memory that MPI
+creates for the ranks on the node. So before `pw.x` starts, the benchmark
+scripts wait while systemd-logind closes such a session
+(`loginctl show-user <uid> -p State` reads `closing`), at most 30 seconds, and
+print how long they waited; with no such session they do not wait.

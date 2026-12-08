@@ -60,10 +60,9 @@
 #                  4N benchPEP-h job on m8g at --ntasks-per-node=192 has
 #                  produced a parseable Performance: line. Verify with:
 #
-#                    sbatch -p hpc7g --nodes=1 --export=ALL,MODEL=RNAse \
+#                    MODEL=RNAse sbatch -p hpc7g --nodes=1 \
 #                      /fsx/gromacs/scripts/Arm/gromacs-benchmark.sbatch
-#                    sbatch -p m8g --nodes=1 --ntasks-per-node=192 \
-#                      --export=ALL,MODEL=benchMEM \
+#                    MODEL=benchMEM sbatch -p m8g --nodes=1 --ntasks-per-node=192 \
 #                      /fsx/gromacs/scripts/Arm/gromacs-benchmark.sbatch
 #                    # then check resulting slurm logs for non-zero ns/day
 #                    # values and corresponding rows in Gromacs_Benchmarks.
@@ -160,12 +159,11 @@ for partition in "${PARTITIONS[@]}"; do
         for model in "${MODELS[@]}"; do
             for ((r=1; r<=REPLICATES; r++)); do
                 name="gmx-${partition}-${model}-${nodes}N-r${r}"
-                jid=$(sbatch \
+                jid=$(MODEL="${model}" GROMACS_TAG="${GROMACS_TAG}" sbatch \
                     -p "${partition}" \
                     --nodes="${nodes}" \
                     --ntasks-per-node="${rpn}" \
                     --job-name="${name}" \
-                    --export="ALL,MODEL=${model},GROMACS_TAG=${GROMACS_TAG}" \
                     --parsable \
                     "${CLUSTER_BENCH}")
                 printf '  submitted %-40s -> jobid %s\n' "${name}" "${jid}"
@@ -189,30 +187,30 @@ echo "comment header for what to do with the output."
 # if you'd rather paste lines into a terminal than run this whole script):
 #
 #   # hpc7g (Graviton3E, 64 ranks/node, OpenMPI 5)
-#   sbatch -p hpc7g --nodes=1 --ntasks-per-node=64 \
-#       --export=ALL,MODEL=benchMEM   "${CLUSTER_BENCH}"   # x2
-#   sbatch -p hpc7g --nodes=1 --ntasks-per-node=64 \
-#       --export=ALL,MODEL=benchPEP-h "${CLUSTER_BENCH}"   # x2
-#   sbatch -p hpc7g --nodes=2 --ntasks-per-node=64 \
-#       --export=ALL,MODEL=benchMEM   "${CLUSTER_BENCH}"   # x2
-#   sbatch -p hpc7g --nodes=2 --ntasks-per-node=64 \
-#       --export=ALL,MODEL=benchPEP-h "${CLUSTER_BENCH}"   # x2
-#   sbatch -p hpc7g --nodes=4 --ntasks-per-node=64 \
-#       --export=ALL,MODEL=benchMEM   "${CLUSTER_BENCH}"   # x2
-#   sbatch -p hpc7g --nodes=4 --ntasks-per-node=64 \
-#       --export=ALL,MODEL=benchPEP-h "${CLUSTER_BENCH}"   # x2
+#   MODEL=benchMEM sbatch -p hpc7g --nodes=1 --ntasks-per-node=64 \
+#       "${CLUSTER_BENCH}"   # x2
+#   MODEL=benchPEP-h sbatch -p hpc7g --nodes=1 --ntasks-per-node=64 \
+#       "${CLUSTER_BENCH}"   # x2
+#   MODEL=benchMEM sbatch -p hpc7g --nodes=2 --ntasks-per-node=64 \
+#       "${CLUSTER_BENCH}"   # x2
+#   MODEL=benchPEP-h sbatch -p hpc7g --nodes=2 --ntasks-per-node=64 \
+#       "${CLUSTER_BENCH}"   # x2
+#   MODEL=benchMEM sbatch -p hpc7g --nodes=4 --ntasks-per-node=64 \
+#       "${CLUSTER_BENCH}"   # x2
+#   MODEL=benchPEP-h sbatch -p hpc7g --nodes=4 --ntasks-per-node=64 \
+#       "${CLUSTER_BENCH}"   # x2
 #
 #   # m8g (Graviton4, 192 ranks/node, OpenMPI 5 — required)
-#   sbatch -p m8g --nodes=1 --ntasks-per-node=192 \
-#       --export=ALL,MODEL=benchMEM   "${CLUSTER_BENCH}"   # x2
-#   sbatch -p m8g --nodes=1 --ntasks-per-node=192 \
-#       --export=ALL,MODEL=benchPEP-h "${CLUSTER_BENCH}"   # x2
-#   sbatch -p m8g --nodes=2 --ntasks-per-node=192 \
-#       --export=ALL,MODEL=benchMEM   "${CLUSTER_BENCH}"   # x2
-#   sbatch -p m8g --nodes=2 --ntasks-per-node=192 \
-#       --export=ALL,MODEL=benchPEP-h "${CLUSTER_BENCH}"   # x2
-#   sbatch -p m8g --nodes=4 --ntasks-per-node=192 \
-#       --export=ALL,MODEL=benchMEM   "${CLUSTER_BENCH}"   # x2
-#   sbatch -p m8g --nodes=4 --ntasks-per-node=192 \
-#       --export=ALL,MODEL=benchPEP-h "${CLUSTER_BENCH}"   # x2
+#   MODEL=benchMEM sbatch -p m8g --nodes=1 --ntasks-per-node=192 \
+#       "${CLUSTER_BENCH}"   # x2
+#   MODEL=benchPEP-h sbatch -p m8g --nodes=1 --ntasks-per-node=192 \
+#       "${CLUSTER_BENCH}"   # x2
+#   MODEL=benchMEM sbatch -p m8g --nodes=2 --ntasks-per-node=192 \
+#       "${CLUSTER_BENCH}"   # x2
+#   MODEL=benchPEP-h sbatch -p m8g --nodes=2 --ntasks-per-node=192 \
+#       "${CLUSTER_BENCH}"   # x2
+#   MODEL=benchMEM sbatch -p m8g --nodes=4 --ntasks-per-node=192 \
+#       "${CLUSTER_BENCH}"   # x2
+#   MODEL=benchPEP-h sbatch -p m8g --nodes=4 --ntasks-per-node=192 \
+#       "${CLUSTER_BENCH}"   # x2
 # ---------------------------------------------------------------------------

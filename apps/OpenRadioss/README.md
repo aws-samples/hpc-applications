@@ -29,7 +29,7 @@ sbatch x86/build_openradioss_x86.sbatch
 - Environment script: `/fsx/openradioss/x86_64/openradioss-latest-20260319-env.sh`
 - Build time: ~30 minutes
 
-Override via `--export=ALL,...`:
+Override in the job's environment (`VAR=value sbatch ...`):
 
 | Variable | Default | Description |
 |----------|---------|-------------|
@@ -52,16 +52,14 @@ Upstream ships two Arm build targets: `linuxa64` (Arm Compiler for Linux / ArmFl
 Two `OMPI_VERSION` knobs are supported:
 
 - `OMPI_VERSION=4` (default) — builds against the system OpenMPI 4.1.7 at `/opt/amazon/openmpi`. Works cleanly on Graviton3E at full density (64 ranks/node). On Graviton4 at 192 ranks/node it hits an EFA endpoint exhaustion limit and fails to start.
-- `OMPI_VERSION=5` — builds against the system OpenMPI 5.0.9 at `/opt/amazon/openmpi5`. Handles full-density EFA on both platforms. **Use this for Graviton4.** It also performs well on Graviton3E.
+- `OMPI_VERSION=5` — builds against the system OpenMPI 5.0.9 at `/opt/amazon/openmpi5`. Handles full-density EFA on both platforms. **Use this for Graviton4.**
 
 ```bash
-# Graviton3E (hpc7g.16xlarge, 64 cores) — OpenMPI 4 is fine, OMPI 5 recommended
-sbatch -p hpc7g --ntasks-per-node=64 \
-  --export=ALL,OMPI_VERSION=5 Arm/build_openradioss_arm.sbatch
+# Graviton3E (hpc7g.16xlarge, 64 cores) — OpenMPI 4 (the default)
+sbatch -p hpc7g --ntasks-per-node=64 Arm/build_openradioss_arm.sbatch
 
 # Graviton4 (m8g.48xlarge, 192 cores) — OpenMPI 5 required for 192 rpn
-sbatch -p m8g --ntasks-per-node=192 \
-  --export=ALL,OMPI_VERSION=5 Arm/build_openradioss_arm.sbatch
+OMPI_VERSION=5 sbatch -p m8g --ntasks-per-node=192 Arm/build_openradioss_arm.sbatch
 ```
 
 Install locations (named after the detected target + OpenMPI generation):
@@ -72,7 +70,7 @@ Install locations (named after the detected target + OpenMPI generation):
 | Graviton3E | 5.0.9 | `/fsx/openradioss/aarch64-graviton3-ompi5` | `aarch64-graviton3-ompi5/openradioss-latest-20260319-ompi5-env.sh` |
 | Graviton4 | 5.0.9 | `/fsx/openradioss/aarch64-graviton4-ompi5` | `aarch64-graviton4-ompi5/openradioss-latest-20260319-ompi5-env.sh` |
 
-Override via `--export=ALL,...`:
+Override in the job's environment (`VAR=value sbatch ...`):
 
 | Variable | Default | Description |
 |----------|---------|-------------|
@@ -106,14 +104,12 @@ sbatch --nodes=1 x86/openradioss-benchmark.sbatch
 
 # Taurus 10M scaling sweep on hpc8a
 for N in 1 2 4; do
-  sbatch --nodes=$N --export=ALL,MODEL=taurus10m,SIM_TIME=0.01 \
-    x86/openradioss-benchmark.sbatch
+  MODEL=taurus10m SIM_TIME=0.01 sbatch --nodes=$N x86/openradioss-benchmark.sbatch
 done
 
 # Same on hpc7a (same binary, AVX-512 Zen4)
 for N in 1 2 4; do
-  sbatch -p hpc7a --ntasks-per-node=192 --nodes=$N \
-    --export=ALL,MODEL=taurus10m,SIM_TIME=0.01 \
+  MODEL=taurus10m SIM_TIME=0.01 sbatch -p hpc7a --ntasks-per-node=192 --nodes=$N \
     x86/openradioss-benchmark.sbatch
 done
 ```
@@ -124,14 +120,12 @@ A single launcher works for both Graviton generations — pick the build via `OP
 
 ```bash
 # Graviton3E (hpc7g, 64 cores/node)
-sbatch -p hpc7g --ntasks-per-node=64 --nodes=4 \
-  --export=ALL,MODEL=taurus10m,SIM_TIME=0.01,OPENRADIOSS_ENV=/fsx/openradioss/aarch64-graviton3/openradioss-latest-20260319-env.sh \
-  Arm/openradioss-benchmark.sbatch
+MODEL=taurus10m SIM_TIME=0.01 OPENRADIOSS_ENV=/fsx/openradioss/aarch64-graviton3/openradioss-latest-20260319-env.sh \
+  sbatch -p hpc7g --ntasks-per-node=64 --nodes=4 Arm/openradioss-benchmark.sbatch
 
 # Graviton4 (m8g, 192 cores/node, OpenMPI 5)
-sbatch -p m8g --ntasks-per-node=192 --nodes=4 \
-  --export=ALL,MODEL=taurus10m,SIM_TIME=0.01,OPENRADIOSS_ENV=/fsx/openradioss/aarch64-graviton4-ompi5/openradioss-latest-20260319-ompi5-env.sh \
-  Arm/openradioss-benchmark.sbatch
+MODEL=taurus10m SIM_TIME=0.01 OPENRADIOSS_ENV=/fsx/openradioss/aarch64-graviton4-ompi5/openradioss-latest-20260319-ompi5-env.sh \
+  sbatch -p m8g --ntasks-per-node=192 --nodes=4 Arm/openradioss-benchmark.sbatch
 ```
 
 All benchmark launchers:
@@ -152,6 +146,10 @@ All benchmark launchers:
 | `THREADS_PER_RANK` | `1` | OpenMP threads per MPI rank. Pure MPI (default) is fastest for both models on this hardware |
 | `BASE_DIR` | `/fsx/openradioss` | Root for run output directories |
 | `EFA_VERBOSE` | `0` | Set to `1` to add `--mca mtl_base_verbose 5 --mca pml_base_verbose 5` — useful once to confirm the EFA path, very noisy |
+
+### Passing settings
+
+Pass the settings above in the job's environment, as the examples do (`MODEL=taurus10m sbatch ...`): sbatch passes its environment to the job. With an `--export` list instead (`sbatch --export=ALL,MODEL=taurus10m ...`, or any other value but `ALL` or `NIL`, `NONE` included), Slurm loads your login environment on the job's first node with `su - <user>`, which opens and closes a systemd-logind session there. On nodes where systemd-logind removes a user's IPC objects once the user's last session has ended (`RemoveIPC=yes`, its default), your files in `/dev/shm` on that node are removed about 10 seconds later ([logind.conf](https://www.freedesktop.org/software/systemd/man/latest/logind.conf.html), `RemoveIPC=` and `UserStopDelaySec=`), including the shared memory that MPI creates for the ranks on the node. The benchmark launchers start MPI only once the starter, which runs as a single process, has partitioned the model, so they do not wait for such a session to close.
 
 ### Choosing `SIM_TIME` for Taurus
 
@@ -186,7 +184,7 @@ Key takeaways:
 - A single hpc8a node delivers **1.44×** the performance of a single hpc7a node
 - At 4 nodes — the scaling sweet spot on both families — hpc8a reaches **4.14×** vs **3.00×** for hpc7a (relative to 1N hpc7a)
 - hpc8a maintains a consistent **38–44 %** advantage over hpc7a at every node count
-- The chart stops at 4 nodes. From 4N to 8N (1536 ranks), hpc7a ran 1.25× as fast (3 runs at each node count) and hpc8a 1.31× as fast (3 runs at each, the medians), 63 % and 65 % of linear scaling, while "Contact sorting" grew from 18–21 % to 26–30 % of the CPU time (the CPU time summary at the end of `engine.log`). On hpc7a, the parallel efficiency against 1N falls from 75 % at 4N to 47 % at 8N.
+- The chart stops at 4 nodes. From 4N to 8N (1536 ranks), hpc7a ran 1.26× as fast (3 runs at each node count, the medians) and hpc8a 1.31× as fast (3 runs at each, the medians), 63 % and 65 % of linear scaling, while "Contact sorting" grew from 18–21 % to 26–30 % of the CPU time (the CPU time summary at the end of `engine.log`). On hpc7a, the parallel efficiency against 1N falls from 75 % at 4N to 47 % at 8N.
 
 ### Arm — Graviton3E (c7gn) vs Graviton4 (m8g)
 

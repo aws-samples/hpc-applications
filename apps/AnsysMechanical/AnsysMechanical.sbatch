@@ -62,7 +62,8 @@ fi
 # Solve-verdict library. Sourced rather than inlined so the success/failure
 # boundary is unit-tested: see tests/test-mapdl-verdict.sh (no Slurm or licensed
 # solver needed). Located early so a missing library fails BEFORE burning
-# solver time and licence tokens.
+# solver time and licence tokens. It also holds mapdl_wait_logind, the wait
+# before MAPDL starts.
 # ---------------------------------------------------------------------------
 _verdict_lib="${MAPDL_VERDICT_LIB:-}"
 _self_dir="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" 2>/dev/null && pwd)"
@@ -440,6 +441,10 @@ mpirun -np $SLURM_JOB_NUM_NODES -ppn 1 /bin/bash -c \
   "[ -e /usr/lib64/libGLU.so.1 ] || sudo dnf -y install mesa-libGLU 2>/dev/null || sudo yum -y install mesa-libGLU"
 
 output_file="output-${SLURM_JOB_ID}.log"
+
+# Wait while systemd-logind closes this user's session, before MAPDL starts
+# (lib/mapdl-verdict.sh, mapdl_wait_logind, says why).
+mapdl_wait_logind
 
 # Ansys Mechanical gets the total number of cores from hostlist not from -np
 _rec_t0="$(date +%s)"

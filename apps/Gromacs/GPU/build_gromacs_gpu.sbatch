@@ -34,7 +34,8 @@
 # packages (installed as /usr/bin/gcc14-gcc, gcc14-g++) and a CMake 3.28.3
 # staged on shared FSx.
 #
-# Override via --export=ALL,...:
+# Override in the job's environment (VAR=value sbatch ...) rather than in an
+# sbatch --export list (apps/Gromacs/README.md, "Passing settings"):
 #   GROMACS_TAG     git tag from https://gitlab.com/gromacs/gromacs
 #                   (default: v2026.1)
 #   BASE_DIR        install root (default: /fsx/gromacs)

@@ -10,7 +10,8 @@
 # Defaults are set up for a single hpc8a.96xlarge node (192 cores) running
 # the Neon 1M model. Use MODEL=taurus10m plus --nodes for scaling tests.
 #
-# Override via --export=ALL,...:
+# Override in the job's environment (VAR=value sbatch ...) rather than in an
+# sbatch --export list (apps/OpenRadioss/README.md, "Passing settings"):
 #   OPENRADIOSS_ENV       path to env script (default: latest x86_64 build)
 #   MODEL                 neon1m (default) | taurus10m
 #   THREADS_PER_RANK      OpenMP threads per MPI rank (default: 1 = pure MPI).
@@ -25,7 +26,7 @@
 #
 # Usage:
 #   sbatch --nodes=1 openradioss-benchmark.sbatch             # Neon 1M, 1N
-#   sbatch --nodes=4 --export=ALL,MODEL=taurus10m,SIM_TIME=0.01001 openradioss-benchmark.sbatch
+#   MODEL=taurus10m SIM_TIME=0.01001 sbatch --nodes=4 openradioss-benchmark.sbatch
 
 #SBATCH --job-name=openradioss
 #SBATCH -p hpc8a

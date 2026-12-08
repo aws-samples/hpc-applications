@@ -48,6 +48,10 @@ IMAGE=/fsx/containers/hpc-benchmarks-26.02.01.sqsh sbatch microbench.sbatch
 RUN_NVSHMEM=1 sbatch microbench.sbatch
 ```
 
+### Passing settings
+
+Pass the settings above in the job's environment, as the examples do (`RUN_NVSHMEM=1 sbatch ...`): sbatch passes its environment to the job. With an `--export` list instead (`sbatch --export=ALL,RUN_NVSHMEM=1 ...`, or any other value but `ALL` or `NIL`, `NONE` included), Slurm loads your login environment on the job's first node with `su - <user>`, which opens and closes a systemd-logind session there. On nodes where systemd-logind removes a user's IPC objects once the user's last session has ended (`RemoveIPC=yes`, its default), your files in `/dev/shm` on that node are removed about 10 seconds later ([logind.conf](https://www.freedesktop.org/software/systemd/man/latest/logind.conf.html), `RemoveIPC=` and `UserStopDelaySec=`), including the shared memory that MPI creates for the ranks on the node. So before its first test starts, `microbench.sbatch` waits while systemd-logind closes such a session (`loginctl show-user <uid> -p State` reads `closing`), at most 30 seconds, and prints how long it waited; with no such session it does not wait.
+
 ## Key environment variables
 
 The script sets the following for EFA:

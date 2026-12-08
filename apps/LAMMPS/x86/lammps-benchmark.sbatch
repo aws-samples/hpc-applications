@@ -24,7 +24,8 @@
 # with that line made "run ${nsteps}", and LAMMPS gets -var nsteps, so the
 # run length is TIMESTEPS (the cached deck is never edited).
 #
-# Override via --export=ALL,...:
+# Override in the job's environment (VAR=value sbatch ...) rather than in an
+# sbatch --export list (apps/LAMMPS/README.md, "Passing settings"):
 #   LAMMPS_ENV         path to env script (default: latest x86_64 build)
 #   MODEL              lj (default) | rhodo | rhodo_scaled | eam
 #   SCALE              lattice replication factor (default per model:
@@ -37,10 +38,9 @@
 #
 # Usage:
 #   sbatch --nodes=1 lammps-benchmark.sbatch                    # LJ, 1N
-#   sbatch --nodes=4 --export=ALL,MODEL=rhodo_scaled lammps-benchmark.sbatch
+#   MODEL=rhodo_scaled sbatch --nodes=4 lammps-benchmark.sbatch
 #   # EAM on 4 hpc7a nodes, 8x the default atoms and 1/8 of its timesteps:
-#   sbatch -p hpc7a --nodes=4 \
-#     --export=ALL,MODEL=eam,SCALE=8,TIMESTEPS=3750 lammps-benchmark.sbatch
+#   MODEL=eam SCALE=8 TIMESTEPS=3750 sbatch -p hpc7a --nodes=4 lammps-benchmark.sbatch
 
 #SBATCH --job-name=lammps
 #SBATCH -p hpc8a
@@ -396,6 +396,28 @@ X_ENV="-x OMP_NUM_THREADS -x OMP_PLACES -x OMP_PROC_BIND -x FI_PROVIDER -x FI_EF
 # ---------------------------------------------------------------------------
 LMP_ARGS=(-in "${DECK_FILE}" -var x "${SCALE}" -var y "${SCALE}" -var z "${SCALE}"
           -var nsteps "${TIMESTEPS}")
+
+# Wait while systemd-logind closes this user's session. A job submitted with an
+# sbatch --export list (any value but ALL or NIL, NONE included) starts with
+# Slurm loading the user's login environment (su - <user>) on the job's first
+# node. That opens and closes a systemd-logind session, and where logind removes
+# a user's IPC objects once the user's last session has ended (RemoveIPC=yes,
+# its default), it removes the user's files in /dev/shm about 10 seconds later
+# (UserStopDelaySec), the shared memory MPI creates for the ranks on a node
+# among them. So while logind is closing this user, the job waits, at most 30 s,
+# before MPI starts: logind is done with the user right after that clean-up.
+# With no such session (a job submitted without an --export list, a user with an
+# open session or lingering), loginctl answers at once and nothing waits.
+LOGIND_WAITED=0
+if command -v loginctl >/dev/null 2>&1; then
+    while [ "$(loginctl show-user "$(id -u)" -p State --value 2>/dev/null)" = closing ] && (( LOGIND_WAITED < 60 )); do
+        sleep 0.5
+        LOGIND_WAITED=$(( LOGIND_WAITED + 1 ))
+    done
+    if (( LOGIND_WAITED > 0 )); then
+        echo "==> waited $(( LOGIND_WAITED / 2 )).$(( LOGIND_WAITED % 2 * 5 )) s while systemd-logind closed this user's session, before starting MPI"
+    fi
+fi
 
 # ---------------------------------------------------------------------------
 # Run

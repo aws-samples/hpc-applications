@@ -13,14 +13,12 @@
 #
 # Examples:
 #   # Graviton3E (hpc7g.16xlarge, 64 cores/node, 65M coarse mesh)
-#   sbatch -p hpc7g -N 4 --ntasks-per-node=64 \
-#       --export=ALL,OPENFOAM_ENV=/fsx/openfoam/aarch64-graviton3/openfoam-v2512-env.sh \
-#       openfoam-benchmark.sbatch
+#   OPENFOAM_ENV=/fsx/openfoam/aarch64-graviton3/openfoam-v2512-env.sh \
+#       sbatch -p hpc7g -N 4 --ntasks-per-node=64 openfoam-benchmark.sbatch
 #
 #   # Graviton4 (m8g.48xlarge, 192 cores/node, 236M fine mesh)
-#   sbatch -p m8g -N 4 --ntasks-per-node=192 \
-#       --export=ALL,OPENFOAM_ENV=/fsx/openfoam/aarch64-graviton4/openfoam-v2512-env.sh,MESH_SIZE=236 \
-#       openfoam-benchmark.sbatch
+#   OPENFOAM_ENV=/fsx/openfoam/aarch64-graviton4/openfoam-v2512-env.sh MESH_SIZE=236 \
+#       sbatch -p m8g -N 4 --ntasks-per-node=192 openfoam-benchmark.sbatch
 
 #SBATCH --job-name=occ-drivaer-arm
 #SBATCH -p hpc7g
@@ -173,6 +171,28 @@ mpirun -np $SLURM_JOB_NUM_NODES --map-by ppr:1:node $MPI_FLAGS /bin/bash -c "ech
 
 get_timestamp() { date +%s.%N; }
 elapsed_seconds() { echo "$2 $1" | awk '{printf "%.2f", $1 - $2}'; }
+
+# Wait while systemd-logind closes this user's session. A job submitted with an
+# sbatch --export list (any value but ALL or NIL, NONE included) starts with
+# Slurm loading the user's login environment (su - <user>) on the job's first
+# node. That opens and closes a systemd-logind session, and where logind removes
+# a user's IPC objects once the user's last session has ended (RemoveIPC=yes,
+# its default), it removes the user's files in /dev/shm about 10 seconds later
+# (UserStopDelaySec), the shared memory MPI creates for the ranks on a node
+# among them. So while logind is closing this user, the job waits, at most 30 s,
+# before MPI starts: logind is done with the user right after that clean-up.
+# With no such session (a job submitted without an --export list, a user with an
+# open session or lingering), loginctl answers at once and nothing waits.
+LOGIND_WAITED=0
+if command -v loginctl >/dev/null 2>&1; then
+    while [ "$(loginctl show-user "$(id -u)" -p State --value 2>/dev/null)" = closing ] && (( LOGIND_WAITED < 60 )); do
+        sleep 0.5
+        LOGIND_WAITED=$(( LOGIND_WAITED + 1 ))
+    done
+    if (( LOGIND_WAITED > 0 )); then
+        echo "==> waited $(( LOGIND_WAITED / 2 )).$(( LOGIND_WAITED % 2 * 5 )) s while systemd-logind closed this user's session, before starting MPI"
+    fi
+fi
 
 # ---------------------------------------------------------------------------
 # Decomposition

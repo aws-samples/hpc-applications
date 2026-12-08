@@ -12,7 +12,7 @@
 #   sbatch -p hpc7g --ntasks-per-node=64 build_wrf_arm.sbatch
 #
 #   # Graviton4 (m8g.48xlarge, 192 cores) with OpenMPI 5
-#   sbatch -p m8g --ntasks-per-node=192 --export=ALL,OMPI_VERSION=5 build_wrf_arm.sbatch
+#   OMPI_VERSION=5 sbatch -p m8g --ntasks-per-node=192 build_wrf_arm.sbatch
 
 #SBATCH --job-name=build-wrf-arm
 #SBATCH --nodes=1

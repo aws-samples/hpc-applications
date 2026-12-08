@@ -11,7 +11,8 @@
 # Graviton4 (m8g.48xlarge / r8g.48xlarge, 192 cores). Select the right
 # build by pointing OPENRADIOSS_ENV at the appropriate env script.
 #
-# Override via --export=ALL,...:
+# Override in the job's environment (VAR=value sbatch ...) rather than in an
+# sbatch --export list (apps/OpenRadioss/README.md, "Passing settings"):
 #   OPENRADIOSS_ENV       path to env script (choose Graviton3 / 4 build)
 #   MODEL                 neon1m (default) | taurus10m
 #   THREADS_PER_RANK      OpenMP threads per MPI rank (default: 1 = pure MPI)
@@ -21,14 +22,12 @@
 #
 # Usage:
 #   # Graviton3E (hpc7g)
-#   sbatch -p hpc7g -N 1 --ntasks-per-node=64 \
-#     --export=ALL,OPENRADIOSS_ENV=/fsx/openradioss/aarch64-graviton3/openradioss-latest-20260319-env.sh \
-#     openradioss-benchmark.sbatch
+#   OPENRADIOSS_ENV=/fsx/openradioss/aarch64-graviton3/openradioss-latest-20260319-env.sh \
+#     sbatch -p hpc7g -N 1 --ntasks-per-node=64 openradioss-benchmark.sbatch
 #
 #   # Graviton4 (m8g)
-#   sbatch -p m8g -N 1 --ntasks-per-node=192 \
-#     --export=ALL,OPENRADIOSS_ENV=/fsx/openradioss/aarch64-graviton4/openradioss-latest-20260319-env.sh \
-#     openradioss-benchmark.sbatch
+#   OPENRADIOSS_ENV=/fsx/openradioss/aarch64-graviton4/openradioss-latest-20260319-env.sh \
+#     sbatch -p m8g -N 1 --ntasks-per-node=192 openradioss-benchmark.sbatch
 
 #SBATCH --job-name=openradioss
 #SBATCH -p hpc7g

@@ -32,7 +32,8 @@
 #       OMPI_VERSION=5 always — required for 192 ranks/node EFA endpoint
 #       scaling. OMPI_VERSION=4 is rejected at submit time.
 #
-# Override via --export=ALL,...:
+# Override in the job's environment (VAR=value sbatch ...) rather than in an
+# sbatch --export list (apps/Gromacs/README.md, "Passing settings"):
 #   GROMACS_TAG     git tag from https://gitlab.com/gromacs/gromacs
 #                   (default: v2024.4)
 #   OMPI_VERSION    4 (Graviton3E only) or 5 (default)

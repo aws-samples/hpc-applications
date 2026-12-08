@@ -16,7 +16,8 @@
 # script targets both hpc7g (Neoverse V1) and m8g / r8g (Neoverse V2).
 # Override via TARGET=graviton3 or TARGET=graviton4.
 #
-# Override via --export=ALL,...:
+# Override in the job's environment (VAR=value sbatch ...) rather than in an
+# sbatch --export list (apps/OpenRadioss/README.md, "Passing settings"):
 #   OPENRADIOSS_TAG       release tag (default: latest-20260319)
 #   OMPI_VERSION          4 (default, /opt/amazon/openmpi)
 #                          or 5 (/opt/amazon/openmpi5) — recommended for

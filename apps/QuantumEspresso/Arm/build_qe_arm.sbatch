@@ -32,7 +32,8 @@
 # Usage (on a Graviton partition of your PCS cluster):
 #   sbatch -p <graviton-partition> Arm/build_qe_arm.sbatch
 #
-# Overrides via --export=ALL,VAR=value:
+# Overrides in the job's environment (VAR=value sbatch ...) rather than in an
+# sbatch --export list (apps/QuantumEspresso/README.md, "Passing settings"):
 #   QE_VERSION   QE release tag to build            (default: 7.5)
 #   BASE_DIR     shared-filesystem install root     (default: /fsx/qe)
 #   TARGET       graviton2|graviton3|graviton4|graviton5|auto (default: auto)
@@ -44,8 +45,8 @@
 # newer gcc and point this script at it, e.g.
 #
 #   sudo dnf install -y gcc14 gcc14-c++ gcc14-gfortran
-#   sbatch -p <c9g-partition> --export=ALL,QE_CC=gcc-14,QE_CXX=g++-14,QE_FC=gfortran-14 \
-#          Arm/build_qe_arm.sbatch
+#   QE_CC=gcc-14 QE_CXX=g++-14 QE_FC=gfortran-14 \
+#          sbatch -p <c9g-partition> Arm/build_qe_arm.sbatch
 #
 # Otherwise the build falls back to the newest target the compiler does accept
 # (correct code, just less tuned). Any fallback is recorded in

@@ -158,6 +158,10 @@ echo always | sudo tee /sys/kernel/mm/transparent_hugepage/enabled
 echo always | sudo tee /sys/kernel/mm/transparent_hugepage/defrag
 ```
 
+## Passing settings
+
+Pass the settings above in the job's environment, as the examples do (`HPL_NB=256 sbatch ...`): sbatch passes its environment to the job. With an `--export` list instead (`sbatch --export=ALL,HPL_NB=256 ...`, or any other value but `ALL` or `NIL`, `NONE` included), Slurm loads your login environment on the job's first node with `su - <user>`, which opens and closes a systemd-logind session there. On nodes where systemd-logind removes a user's IPC objects once the user's last session has ended (`RemoveIPC=yes`, its default), your files in `/dev/shm` on that node are removed about 10 seconds later ([logind.conf](https://www.freedesktop.org/software/systemd/man/latest/logind.conf.html), `RemoveIPC=` and `UserStopDelaySec=`), including the shared memory that MPI creates for the ranks on the node. So before HPL starts, `hpl.sbatch`, `hpl_bcast_sweep.sbatch` and, below, `hpl_gpu.sbatch` wait while systemd-logind closes such a session (`loginctl show-user <uid> -p State` reads `closing`), at most 30 seconds, and print how long they waited; with no such session they do not wait.
+
 ## GPU HPL (NVIDIA)
 
 GPU-accelerated HPL uses NVIDIA's pre-built binary distributed via the [NGC hpc-benchmarks container](https://catalog.ngc.nvidia.com/orgs/nvidia/containers/hpc-benchmarks). The upstream netlib HPL 2.3 has no GPU support — NVIDIA's closed-source fork offloads DGEMM to GPUs via cuBLAS while using CPUs for panel factorisation.
