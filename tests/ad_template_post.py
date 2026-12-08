@@ -7,7 +7,8 @@ everything it printed or logged. A `World` holds, in memory, what the function r
 - the directory's users and their passwords;
 - ReadOnlyPasswordSecret's versions and staging labels, with the moves Secrets Manager makes: PutSecretValue gives
   the new version AWSCURRENT and the version that was current AWSPREVIOUS;
-- the instances the function stopped, every AWS call it made, and the responses it sent to CloudFormation.
+- the instances the function stopped, every AWS call it made, the responses it sent to CloudFormation, and the
+  seconds it waited (a stub of time.sleep, which returns at once).
 
 A call can be made to fail before its effect (`World.failures`), or after it (`World.failures_after`: a call that went
 through and whose response was lost), with an AWS error code or as botocore's ReadTimeoutError, which carries no AWS
@@ -169,6 +170,7 @@ class World:
         self.failures_after: dict[tuple, str | list] = {}  # the same, after it (ResetUserPassword, PutSecretValue)
         self.sent: list[tuple] = []             # (status, reason, data, physical id)
         self.given: list[str] = []              # every password the function passed to a call, failed calls too
+        self.slept: list[float] = []            # the seconds of each time.sleep
 
     def put(self, value: str) -> str:
         version_id = f"synthetic-version-{len(self.versions) + 1}"
@@ -315,7 +317,10 @@ def stub_modules(world: World) -> dict[str, types.ModuleType]:
                           "LogicalResourceId": event["LogicalResourceId"], "NoEcho": noEcho, "Data": responseData}))
 
     cfnresponse.send = send
-    return {"boto3": boto3, "cfnresponse": cfnresponse}
+
+    time = types.ModuleType("time")
+    time.sleep = world.slept.append
+    return {"boto3": boto3, "cfnresponse": cfnresponse, "time": time}
 
 
 class _Records(logging.Handler):

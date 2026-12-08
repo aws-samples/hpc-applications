@@ -13,10 +13,10 @@ there. It then leaves a staging label on the secret's current version only. If t
 PostLambda reads it again, since a put whose response was lost may have gone through, and sets ReadOnlyUser back to the
 password the secret holds when it can read the secret again and that password is not the new one. So, whatever
 fails, the secret holds a password of its own only when the directory has it, and the update run again repairs any
-other state; an update back to an earlier version of the template (a rollback) changes nothing. A failure is reported
-with the AWS error code, or the exception's type when it carries no AWS response. These tests run PostLambda's own
-code from the template with a stub directory and secret (tests/ad_template_post.py), and check the template's grants
-on the secret.
+other state; an update back to an earlier version of the template (a rollback) changes no password. A failure is
+reported with the AWS error code, or the exception's type when it carries no AWS response. These tests run
+PostLambda's own code from the template with a stub directory and secret (tests/ad_template_post.py), and check the
+template's grants on the secret.
 
 Run with:
     python -m pip install -r tests/requirements.txt
@@ -80,9 +80,9 @@ def holds_its_own_only_in_step(world: post.World, passwords: dict) -> bool:
 
 
 def repaired_by_the_next_update(world: post.World, passwords: dict, admin: str) -> str:
-    """After a failed update of an earlier stack: CloudFormation rolls it back, which changes nothing, and the update
-    is run again, which leaves ReadOnlyUser and the secret in step on a password of their own, with no staging label
-    on the admin password. Returns what the two runs printed or logged."""
+    """After a failed update of an earlier stack: CloudFormation rolls it back, which changes no password, and the
+    update is run again, which leaves ReadOnlyUser and the secret in step on a password of their own, with no staging
+    label on the admin password. Returns what the two runs printed or logged."""
     world.failures.clear()
     world.failures_after.clear()
     before = (dict(world.users), dict(world.versions), dict(world.labels))
@@ -274,20 +274,22 @@ def test_an_update_removes_a_label_an_earlier_attempt_left():
 
 def test_an_update_back_to_an_earlier_version_of_the_template_changes_nothing():
     """A rollback of the update to this version, if this code serves it: the request gives the earlier template's
-    properties, with ReadOnlyPassword. Nothing is called, so it succeeds whatever the role may still do."""
+    properties, with ReadOnlyPassword. No directory or Secrets Manager call is made, so it succeeds whatever the role
+    may still do; the domain admin node's stop is its only call."""
     passwords = post.new_passwords()
     admin = passwords["AdminPassword"]
     world = earlier_world(admin)
     post.run(upgrade_event(passwords, admin), world)
-    before = (dict(world.users), dict(world.versions), dict(world.labels), len(world.calls))
+    before, calls = (dict(world.users), dict(world.versions), dict(world.labels)), len(world.calls)
     for operation in ("GetSecretValue", "PutSecretValue", "DescribeSecret", "UpdateSecretVersionStage"):
         world.failures[("secretsmanager", operation)] = "AccessDeniedException"
     world.failures[("ds", "ResetUserPassword")] = "AccessDeniedException"
     e = post.event("Update", post.earlier_post_properties(admin), post.post_properties(passwords))
     output = post.run(e, world)
     assert post.statuses(world)[-1] == "SUCCESS"
-    post.check((dict(world.users), dict(world.versions), dict(world.labels), len(world.calls)) == before,
+    post.check((dict(world.users), dict(world.versions), dict(world.labels)) == before,
                "the rollback changed something")
+    assert world.calls[calls:] == [("ec2", "StopInstances", None)], "the rollback made another call"
     post.assert_not_shown(world.passwords() | set(passwords.values()), output)
 
 
