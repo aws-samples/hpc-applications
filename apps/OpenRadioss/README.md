@@ -29,7 +29,7 @@ sbatch x86/build_openradioss_x86.sbatch
 - Environment script: `/fsx/openradioss/x86_64/openradioss-latest-20260319-env.sh`
 - Build time: ~30 minutes
 
-Override via `--export=ALL,...`:
+Override in the job's environment (`VAR=value sbatch ...`):
 
 | Variable | Default | Description |
 |----------|---------|-------------|
@@ -56,12 +56,10 @@ Two `OMPI_VERSION` knobs are supported:
 
 ```bash
 # Graviton3E (hpc7g.16xlarge, 64 cores) — OpenMPI 4 is fine, OMPI 5 recommended
-sbatch -p hpc7g --ntasks-per-node=64 \
-  --export=ALL,OMPI_VERSION=5 Arm/build_openradioss_arm.sbatch
+OMPI_VERSION=5 sbatch -p hpc7g --ntasks-per-node=64 Arm/build_openradioss_arm.sbatch
 
 # Graviton4 (m8g.48xlarge, 192 cores) — OpenMPI 5 required for 192 rpn
-sbatch -p m8g --ntasks-per-node=192 \
-  --export=ALL,OMPI_VERSION=5 Arm/build_openradioss_arm.sbatch
+OMPI_VERSION=5 sbatch -p m8g --ntasks-per-node=192 Arm/build_openradioss_arm.sbatch
 ```
 
 Install locations (named after the detected target + OpenMPI generation):
@@ -72,7 +70,7 @@ Install locations (named after the detected target + OpenMPI generation):
 | Graviton3E | 5.0.9 | `/fsx/openradioss/aarch64-graviton3-ompi5` | `aarch64-graviton3-ompi5/openradioss-latest-20260319-ompi5-env.sh` |
 | Graviton4 | 5.0.9 | `/fsx/openradioss/aarch64-graviton4-ompi5` | `aarch64-graviton4-ompi5/openradioss-latest-20260319-ompi5-env.sh` |
 
-Override via `--export=ALL,...`:
+Override in the job's environment (`VAR=value sbatch ...`):
 
 | Variable | Default | Description |
 |----------|---------|-------------|
@@ -106,14 +104,12 @@ sbatch --nodes=1 x86/openradioss-benchmark.sbatch
 
 # Taurus 10M scaling sweep on hpc8a
 for N in 1 2 4; do
-  sbatch --nodes=$N --export=ALL,MODEL=taurus10m,SIM_TIME=0.01 \
-    x86/openradioss-benchmark.sbatch
+  MODEL=taurus10m SIM_TIME=0.01 sbatch --nodes=$N x86/openradioss-benchmark.sbatch
 done
 
 # Same on hpc7a (same binary, AVX-512 Zen4)
 for N in 1 2 4; do
-  sbatch -p hpc7a --ntasks-per-node=192 --nodes=$N \
-    --export=ALL,MODEL=taurus10m,SIM_TIME=0.01 \
+  MODEL=taurus10m SIM_TIME=0.01 sbatch -p hpc7a --ntasks-per-node=192 --nodes=$N \
     x86/openradioss-benchmark.sbatch
 done
 ```
@@ -124,14 +120,12 @@ A single launcher works for both Graviton generations — pick the build via `OP
 
 ```bash
 # Graviton3E (hpc7g, 64 cores/node)
-sbatch -p hpc7g --ntasks-per-node=64 --nodes=4 \
-  --export=ALL,MODEL=taurus10m,SIM_TIME=0.01,OPENRADIOSS_ENV=/fsx/openradioss/aarch64-graviton3/openradioss-latest-20260319-env.sh \
-  Arm/openradioss-benchmark.sbatch
+MODEL=taurus10m SIM_TIME=0.01 OPENRADIOSS_ENV=/fsx/openradioss/aarch64-graviton3/openradioss-latest-20260319-env.sh \
+  sbatch -p hpc7g --ntasks-per-node=64 --nodes=4 Arm/openradioss-benchmark.sbatch
 
 # Graviton4 (m8g, 192 cores/node, OpenMPI 5)
-sbatch -p m8g --ntasks-per-node=192 --nodes=4 \
-  --export=ALL,MODEL=taurus10m,SIM_TIME=0.01,OPENRADIOSS_ENV=/fsx/openradioss/aarch64-graviton4-ompi5/openradioss-latest-20260319-ompi5-env.sh \
-  Arm/openradioss-benchmark.sbatch
+MODEL=taurus10m SIM_TIME=0.01 OPENRADIOSS_ENV=/fsx/openradioss/aarch64-graviton4-ompi5/openradioss-latest-20260319-ompi5-env.sh \
+  sbatch -p m8g --ntasks-per-node=192 --nodes=4 Arm/openradioss-benchmark.sbatch
 ```
 
 All benchmark launchers:
@@ -152,6 +146,10 @@ All benchmark launchers:
 | `THREADS_PER_RANK` | `1` | OpenMP threads per MPI rank. Pure MPI (default) is fastest for both models on this hardware |
 | `BASE_DIR` | `/fsx/openradioss` | Root for run output directories |
 | `EFA_VERBOSE` | `0` | Set to `1` to add `--mca mtl_base_verbose 5 --mca pml_base_verbose 5` — useful once to confirm the EFA path, very noisy |
+
+### Passing settings
+
+Pass the settings above in the job's environment, as the examples do (`MODEL=taurus10m sbatch ...`): sbatch passes its environment to the job. With an `--export` list instead (`sbatch --export=ALL,MODEL=taurus10m ...`, or any other value but `ALL` or `NIL`, `NONE` included), Slurm loads your login environment on the job's first node with `su - <user>`, which opens and closes a systemd-logind session there. On nodes where systemd-logind removes a user's IPC objects once the user's last session has ended (`RemoveIPC=yes`, its default), your files in `/dev/shm` on that node are removed about 10 seconds later ([logind.conf](https://www.freedesktop.org/software/systemd/man/latest/logind.conf.html), `RemoveIPC=` and `UserStopDelaySec=`), including the shared memory that MPI creates for the ranks on the node. The benchmark launchers start MPI only once the starter, which runs as a single process, has partitioned the model, so they do not wait for such a session to close.
 
 ### Choosing `SIM_TIME` for Taurus
 

@@ -10,7 +10,8 @@
 # but any OpenMPI 4.1 works; we use the system module (4.1.7) so EFA is
 # automatically available at runtime.
 #
-# Override via --export=ALL,...:
+# Override in the job's environment (VAR=value sbatch ...) rather than in an
+# sbatch --export list (apps/OpenRadioss/README.md, "Passing settings"):
 #   OPENRADIOSS_TAG       release tag to build (default: latest-20260319)
 #   BASE_DIR              install root (default: /fsx/openradioss)
 #   TARGET_CPU            compiler micro-arch:
