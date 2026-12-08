@@ -26,7 +26,8 @@
 # -march=x86-64-v4 — AVX-512 is emitted and the binary runs optimally on
 # Zen5 too. Same trade-off as the LAMMPS x86 build.
 #
-# Override via --export=ALL,...:
+# Override in the job's environment (VAR=value sbatch ...) rather than in an
+# sbatch --export list (apps/Gromacs/README.md, "Passing settings"):
 #   GROMACS_TAG     git tag from https://gitlab.com/gromacs/gromacs
 #                   (default: v2024.4)
 #   BASE_DIR        install root (default: /fsx/gromacs)

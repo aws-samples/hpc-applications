@@ -56,7 +56,7 @@
 #                 with MODEL=RNAse and produced a parseable Performance: line.
 #                 Verify with a 1-node smoke run:
 #
-#                   sbatch -p hpc8a --nodes=1 --export=ALL,MODEL=RNAse \
+#                   MODEL=RNAse sbatch -p hpc8a --nodes=1 \
 #                     /fsx/gromacs/scripts/x86/gromacs-benchmark.sbatch
 #                   # then check the resulting slurm log for:
 #                   #   ns/day:           <non-zero value>
@@ -153,13 +153,12 @@ for partition in "${PARTITIONS[@]}"; do
             for ((r=1; r<=REPLICATES; r++)); do
                 name="gmx-${partition}-${model}-${nodes}N-r${r}"
                 # shellcheck disable=SC2086
-                jid=$(sbatch \
+                jid=$(MODEL="${model}" GROMACS_TAG="${GROMACS_TAG}" THREADS_PER_RANK=4 sbatch \
                     -p "${partition}" \
                     ${CONSTRAINT} \
                     --nodes="${nodes}" \
                     --ntasks-per-node="${NTASKS_PER_NODE}" \
                     --job-name="${name}" \
-                    --export="ALL,MODEL=${model},GROMACS_TAG=${GROMACS_TAG},THREADS_PER_RANK=4" \
                     --parsable \
                     "${CLUSTER_BENCH}")
                 printf '  submitted %-40s -> jobid %s\n' "${name}" "${jid}"
@@ -183,30 +182,30 @@ echo "comment header for what to do with the output."
 # if you'd rather paste lines into a terminal than run this whole script):
 #
 #   # hpc8a
-#   sbatch -p hpc8a --nodes=1 --ntasks-per-node=192 \
-#       --export=ALL,MODEL=benchMEM   "${CLUSTER_BENCH}"   # x3
-#   sbatch -p hpc8a --nodes=1 --ntasks-per-node=192 \
-#       --export=ALL,MODEL=benchPEP-h "${CLUSTER_BENCH}"   # x3
-#   sbatch -p hpc8a --nodes=2 --ntasks-per-node=192 \
-#       --export=ALL,MODEL=benchMEM   "${CLUSTER_BENCH}"   # x3
-#   sbatch -p hpc8a --nodes=2 --ntasks-per-node=192 \
-#       --export=ALL,MODEL=benchPEP-h "${CLUSTER_BENCH}"   # x3
-#   sbatch -p hpc8a --nodes=4 --ntasks-per-node=192 \
-#       --export=ALL,MODEL=benchMEM   "${CLUSTER_BENCH}"   # x3
-#   sbatch -p hpc8a --nodes=4 --ntasks-per-node=192 \
-#       --export=ALL,MODEL=benchPEP-h "${CLUSTER_BENCH}"   # x3
+#   MODEL=benchMEM sbatch -p hpc8a --nodes=1 --ntasks-per-node=192 \
+#       "${CLUSTER_BENCH}"   # x3
+#   MODEL=benchPEP-h sbatch -p hpc8a --nodes=1 --ntasks-per-node=192 \
+#       "${CLUSTER_BENCH}"   # x3
+#   MODEL=benchMEM sbatch -p hpc8a --nodes=2 --ntasks-per-node=192 \
+#       "${CLUSTER_BENCH}"   # x3
+#   MODEL=benchPEP-h sbatch -p hpc8a --nodes=2 --ntasks-per-node=192 \
+#       "${CLUSTER_BENCH}"   # x3
+#   MODEL=benchMEM sbatch -p hpc8a --nodes=4 --ntasks-per-node=192 \
+#       "${CLUSTER_BENCH}"   # x3
+#   MODEL=benchPEP-h sbatch -p hpc8a --nodes=4 --ntasks-per-node=192 \
+#       "${CLUSTER_BENCH}"   # x3
 #
 #   # hpc7a — identical shape, different partition
-#   sbatch -p hpc7a --nodes=1 --ntasks-per-node=192 \
-#       --export=ALL,MODEL=benchMEM   "${CLUSTER_BENCH}"   # x3
-#   sbatch -p hpc7a --nodes=1 --ntasks-per-node=192 \
-#       --export=ALL,MODEL=benchPEP-h "${CLUSTER_BENCH}"   # x3
-#   sbatch -p hpc7a --nodes=2 --ntasks-per-node=192 \
-#       --export=ALL,MODEL=benchMEM   "${CLUSTER_BENCH}"   # x3
-#   sbatch -p hpc7a --nodes=2 --ntasks-per-node=192 \
-#       --export=ALL,MODEL=benchPEP-h "${CLUSTER_BENCH}"   # x3
-#   sbatch -p hpc7a --nodes=4 --ntasks-per-node=192 \
-#       --export=ALL,MODEL=benchMEM   "${CLUSTER_BENCH}"   # x3
-#   sbatch -p hpc7a --nodes=4 --ntasks-per-node=192 \
-#       --export=ALL,MODEL=benchPEP-h "${CLUSTER_BENCH}"   # x3
+#   MODEL=benchMEM sbatch -p hpc7a --nodes=1 --ntasks-per-node=192 \
+#       "${CLUSTER_BENCH}"   # x3
+#   MODEL=benchPEP-h sbatch -p hpc7a --nodes=1 --ntasks-per-node=192 \
+#       "${CLUSTER_BENCH}"   # x3
+#   MODEL=benchMEM sbatch -p hpc7a --nodes=2 --ntasks-per-node=192 \
+#       "${CLUSTER_BENCH}"   # x3
+#   MODEL=benchPEP-h sbatch -p hpc7a --nodes=2 --ntasks-per-node=192 \
+#       "${CLUSTER_BENCH}"   # x3
+#   MODEL=benchMEM sbatch -p hpc7a --nodes=4 --ntasks-per-node=192 \
+#       "${CLUSTER_BENCH}"   # x3
+#   MODEL=benchPEP-h sbatch -p hpc7a --nodes=4 --ntasks-per-node=192 \
+#       "${CLUSTER_BENCH}"   # x3
 # ---------------------------------------------------------------------------

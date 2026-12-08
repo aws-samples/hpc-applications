@@ -22,7 +22,8 @@
 #   * nvidia-cuda-mps-control on the compute node (ships with the CUDA toolkit;
 #     on AWS it is present on the GPU DLAMI / ParallelCluster GPU AMIs)
 #
-# Override via --export=ALL,...:
+# Override in the job's environment (VAR=value sbatch ...) rather than in an
+# sbatch --export list (apps/Gromacs/README.md, "Passing settings"):
 #   GROMACS_ENV  env script for an MPI-enabled CUDA build (sets PATH to gmx_mpi)
 #   TPR          absolute path to the .tpr to run
 #   NPROC        number of concurrent sims sharing the GPU (default 4)
@@ -39,10 +40,9 @@
 #   BASE_DIR     run-output root (default /fsx/gromacs)
 #
 # Example (4 villin sims sharing one GPU):
-#   sbatch -p g7e --gres=gpu:1 \
-#     --export=ALL,GROMACS_ENV=/fsx/gromacs/<build>/gromacs-<tag>-ompi-env.sh,\
-# TPR=/fsx/gromacs/benchmarks/villin/villin.tpr,NPROC=4,CUDA_GRAPH=1 \
-#     GPU/gromacs-mps-benchmark.sbatch
+#   GROMACS_ENV=/fsx/gromacs/<build>/gromacs-<tag>-ompi-env.sh \
+#   TPR=/fsx/gromacs/benchmarks/villin/villin.tpr NPROC=4 CUDA_GRAPH=1 \
+#     sbatch -p g7e --gres=gpu:1 GPU/gromacs-mps-benchmark.sbatch
 
 #SBATCH --job-name=gmx-mps
 #SBATCH --nodes=1

@@ -51,7 +51,7 @@ GCC 11.5 doesn't know `znver5`, so Zen 5 (hpc8a) is compiled with `-mtune=znver4
 
 `hpc6a.48xlarge` (AMD EPYC Zen 3) has no AVX-512, so this build does not run on it. The hpc6a results under [Performance](#performance) come from an AVX2 build of the same GROMACS version, with `-O3 -march=x86-64-v3 -mtune=znver3 -DNDEBUG` and `-DGMX_SIMD=AVX2_256`, installed under its own prefix and selected with `GROMACS_ENV`. The script's `TARGET_CPU=generic-avx2` does not make such a build: it changes the compiler flags only, keeps `-DGMX_SIMD=AVX_512`, and installs into the same `x86_64/<tag>/` prefix as the AVX-512 build.
 
-Override via `--export=ALL,...`:
+Override in the job's environment (`VAR=value sbatch ...`):
 
 | Variable | Default | Description |
 |----------|---------|-------------|
@@ -69,7 +69,7 @@ A single build script produces **both** variants in one job — Thread_MPI (`gmx
 sbatch Arm/build_gromacs_arm.sbatch
 
 # hpc7g (Graviton3E, Neoverse V1) — legacy OpenMPI 4 baseline
-sbatch --export=ALL,OMPI_VERSION=4 Arm/build_gromacs_arm.sbatch
+OMPI_VERSION=4 sbatch Arm/build_gromacs_arm.sbatch
 
 # m8g (Graviton4, Neoverse V2) — OpenMPI 5 forced (192 ranks/node EFA scaling)
 sbatch -p m8g --ntasks-per-node=192 Arm/build_gromacs_arm.sbatch
@@ -93,7 +93,7 @@ Outputs (the `-ompi5` install-dir suffix is present **iff** the Library_MPI vari
 
 Graviton4 + OpenMPI 4 is **rejected at submit time** — OpenMPI 4.1.7 cannot scale to 192 EFA endpoints/node on Neoverse V2. Pass `OMPI_VERSION=5` (the default) or omit it entirely on m8g.
 
-Override via `--export=ALL,...`:
+Override in the job's environment (`VAR=value sbatch ...`):
 
 | Variable | Default | Description |
 |----------|---------|-------------|
@@ -120,7 +120,7 @@ sbatch -p g7e --gres=gpu:8 GPU/build_gromacs_gpu.sbatch
 sbatch -p p5 --gres=gpu:8 GPU/build_gromacs_gpu.sbatch
 
 # Force the OpenMPI 5 link instead of the default OpenMPI 4
-sbatch --export=ALL,OMPI_VERSION=5 GPU/build_gromacs_gpu.sbatch
+OMPI_VERSION=5 sbatch GPU/build_gromacs_gpu.sbatch
 ```
 
 - Compiler: GCC 14 (AL2023 `gcc14`) + `nvcc` from CUDA 13 on PATH (>= 13 required)
@@ -146,7 +146,7 @@ Outputs (the `tmpi/` directory holds the `gmx` Thread_MPI binary used for single
 
 Both env scripts also export a default `CUDA_VISIBLE_DEVICES=0,1,…,N-1` covering every GPU detected on the build host so a freshly-sourced env script picks up all visible GPUs by default. The launcher tightens that to the first `GPU_COUNT` GPUs at run time.
 
-Override via `--export=ALL,...`:
+Override in the job's environment (`VAR=value sbatch ...`):
 
 | Variable | Default | Description |
 |----------|---------|-------------|
@@ -180,22 +180,19 @@ sbatch --nodes=1 x86/gromacs-benchmark.sbatch
 
 # benchPEP-h scaling on hpc8a — 1N uses gmx (Thread_MPI), 2N+ uses gmx_mpi over EFA
 for N in 1 2 4 8; do
-  sbatch --nodes=$N --export=ALL,MODEL=benchPEP-h \
-    x86/gromacs-benchmark.sbatch
+  MODEL=benchPEP-h sbatch --nodes=$N x86/gromacs-benchmark.sbatch
 done
 
 # benchPEP-h on hpc7a, 4 nodes
-sbatch -p hpc7a --ntasks-per-node=192 --nodes=4 \
-  --export=ALL,MODEL=benchPEP-h \
+MODEL=benchPEP-h sbatch -p hpc7a --ntasks-per-node=192 --nodes=4 \
   x86/gromacs-benchmark.sbatch
 
 # benchMEM on 4 hpc8a nodes with 4 OpenMP threads per rank (48 ranks x 4 threads per node)
-sbatch --nodes=4 --export=ALL,MODEL=benchMEM,THREADS_PER_RANK=4 \
+MODEL=benchMEM THREADS_PER_RANK=4 sbatch --nodes=4 \
   x86/gromacs-benchmark.sbatch
 
 # c8i (Intel Xeon 6, SMT off): 192 ranks per node
-sbatch -p c8i --ntasks-per-node=192 --nodes=2 \
-  --export=ALL,MODEL=benchPEP-h \
+MODEL=benchPEP-h sbatch -p c8i --ntasks-per-node=192 --nodes=2 \
   x86/gromacs-benchmark.sbatch
 ```
 
@@ -206,20 +203,18 @@ sbatch -p c8i --ntasks-per-node=192 --nodes=2 \
 sbatch --nodes=1 Arm/gromacs-benchmark.sbatch
 
 # benchPEP-h strong-scaling on hpc7g, 4 nodes
-sbatch --nodes=4 --export=ALL,MODEL=benchPEP-h Arm/gromacs-benchmark.sbatch
+MODEL=benchPEP-h sbatch --nodes=4 Arm/gromacs-benchmark.sbatch
 
 # benchMEM on m8g (Graviton4), single node, 192 ranks
-sbatch -p m8g --ntasks-per-node=192 --nodes=1 \
-  --export=ALL,MODEL=benchMEM \
+MODEL=benchMEM sbatch -p m8g --ntasks-per-node=192 --nodes=1 \
   Arm/gromacs-benchmark.sbatch
 
 # benchPEP-h strong-scaling on m8g, 8 nodes — full-density 192 rpn EFA endpoints
-sbatch -p m8g --ntasks-per-node=192 --nodes=8 \
-  --export=ALL,MODEL=benchPEP-h \
+MODEL=benchPEP-h sbatch -p m8g --ntasks-per-node=192 --nodes=8 \
   Arm/gromacs-benchmark.sbatch
 ```
 
-The Arm launcher auto-discovers the most recently modified env script under `aarch64-graviton4-ompi5/<tag>/`, then `aarch64-graviton3-ompi5/<tag>/`, then `aarch64-graviton3/<tag>/`. Override with `--export=ALL,GROMACS_ENV=/path/to/gromacs-<tag>-ompi5-env.sh` to pin a specific build (e.g., to compare Graviton3E + OpenMPI 4 against Graviton3E + OpenMPI 5 on the same hardware). Graviton4 + OpenMPI 4 is rejected at submit time — same constraint as the build script.
+The Arm launcher auto-discovers the most recently modified env script under `aarch64-graviton4-ompi5/<tag>/`, then `aarch64-graviton3-ompi5/<tag>/`, then `aarch64-graviton3/<tag>/`. Override with `GROMACS_ENV=/path/to/gromacs-<tag>-ompi5-env.sh` in the job's environment to pin a specific build (e.g., to compare Graviton3E + OpenMPI 4 against Graviton3E + OpenMPI 5 on the same hardware). Graviton4 + OpenMPI 4 is rejected at submit time — same constraint as the build script.
 
 ### GPU examples — single-simulation launcher (reference only)
 
@@ -240,31 +235,31 @@ The job log and the results block give the CUDA toolkit's version from `nvcc --v
 sbatch -p g6e --gres=gpu:1 GPU/gromacs-benchmark.sbatch
 
 # RNAse smoke test on g6e, 1 GPU
-sbatch -p g6e --gres=gpu:1 --export=ALL,MODEL=RNAse GPU/gromacs-benchmark.sbatch
+MODEL=RNAse sbatch -p g6e --gres=gpu:1 GPU/gromacs-benchmark.sbatch
 
 # benchMEM on g6e, 4 GPUs — Thread_MPI multi-GPU on a single node
-sbatch -p g6e --gres=gpu:4 --export=ALL,MODEL=benchMEM,GPU_COUNT=4 \
+MODEL=benchMEM GPU_COUNT=4 sbatch -p g6e --gres=gpu:4 \
   GPU/gromacs-benchmark.sbatch
 
 # STMV on g6e, 8 GPUs (full-node)
-sbatch -p g6e --gres=gpu:8 --export=ALL,MODEL=STMV,GPU_COUNT=8 \
+MODEL=STMV GPU_COUNT=8 sbatch -p g6e --gres=gpu:8 \
   GPU/gromacs-benchmark.sbatch
 
 # benchMEM on p5 (H100), 1 GPU
 sbatch -p p5 --gres=gpu:1 GPU/gromacs-benchmark.sbatch
 
 # benchMEM on p5, 8 GPUs — full NVSwitch all-to-all on a single node
-sbatch -p p5 --gres=gpu:8 --export=ALL,MODEL=benchMEM,GPU_COUNT=8 \
+MODEL=benchMEM GPU_COUNT=8 sbatch -p p5 --gres=gpu:8 \
   GPU/gromacs-benchmark.sbatch
 
 # benchPEP-h on p5, 8 GPUs — strong-scaling reference at 12M atoms
-sbatch -p p5 --gres=gpu:8 --export=ALL,MODEL=benchPEP-h,GPU_COUNT=8 \
+MODEL=benchPEP-h GPU_COUNT=8 sbatch -p p5 --gres=gpu:8 \
   GPU/gromacs-benchmark.sbatch
 ```
 
 The launcher passes `-nb gpu -pme gpu -bonded "${GPU_BONDED:-auto}" -update "${GPU_UPDATE:-auto}"` to `gmx mdrun`. Non-bonded and PME always run on the GPU; `-bonded` and `-update` default to GROMACS `auto` because forcing `-update gpu` **aborts benchMEM** (its 3+ coupled constraints can't run under GPU LINCS). Override `GPU_BONDED` / `GPU_UPDATE` (`gpu`/`cpu`/`auto`) to force a split during tuning. Multi-GPU runs additionally pass `-npme 1` (a dedicated PME rank, required for PME-on-GPU with more than one rank), and `benchPEP-h` adds `-notunepme` (PME tuning does not converge by the `-resethway` midpoint on a 12M-atom system; override with `TUNEPME=on`).
 
-The launcher also auto-discovers the most recently modified env script under `x86_64-cuda*-{l40s,blackwell,h100}/<tag>/`, picking the `*-tmpi-env.sh` for `GPU_COUNT <= GPUs/node` and the `*-ompi[5]-env.sh` for multi-node runs. Override with `--export=ALL,GROMACS_ENV=/path/to/gromacs-<tag>-tmpi-env.sh` to pin a specific build (e.g., to compare families on the same node count).
+The launcher also auto-discovers the most recently modified env script under `x86_64-cuda*-{l40s,blackwell,h100}/<tag>/`, picking the `*-tmpi-env.sh` for `GPU_COUNT <= GPUs/node` and the `*-ompi[5]-env.sh` for multi-node runs. Override with `GROMACS_ENV=/path/to/gromacs-<tag>-tmpi-env.sh` in the job's environment to pin a specific build (e.g., to compare families on the same node count).
 
 ## Overrides
 
@@ -292,6 +287,10 @@ All benchmark launchers:
 - Pass `-notunepme` for benchPEP-h, so PME tuning cannot outlast the `-resethway` midpoint (`TUNEPME`)
 - Extract `Performance: <ns/day> <hour/ns>` and `Wall t (s):` from `md.log` and print a results block to the slurm log
 - Optionally record results to DynamoDB (off by default — see [`dynamodb/`](dynamodb/))
+
+## Passing settings
+
+Pass the settings above in the job's environment, as the examples do (`MODEL=benchPEP-h sbatch ...`): sbatch passes its environment to the job. With an `--export` list instead (`sbatch --export=ALL,MODEL=benchPEP-h ...`, or any other value but `ALL` or `NIL`, `NONE` included), Slurm loads your login environment on the job's first node with `su - <user>`, which opens and closes a systemd-logind session there. On nodes where systemd-logind removes a user's IPC objects once the user's last session has ended (`RemoveIPC=yes`, its default), your files in `/dev/shm` on that node are removed about 10 seconds later ([logind.conf](https://www.freedesktop.org/software/systemd/man/latest/logind.conf.html), `RemoveIPC=` and `UserStopDelaySec=`), including the shared memory that MPI creates for the ranks on the node. So before mdrun starts, the x86, Arm and GPU benchmark launchers wait while systemd-logind closes such a session (`loginctl show-user <uid> -p State` reads `closing`), at most 30 seconds, and print how long they waited; with no such session they do not wait. The MPS launcher (`GPU/gromacs-mps-benchmark.sbatch`) runs each simulation as its own one-process MPI job, and does not wait.
 
 ## MPI ranks and OpenMP threads
 
