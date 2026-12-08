@@ -227,6 +227,23 @@ Two rules worth keeping whichever way you build the list:
     `export ANSYSLMD_LICENSE_FILE=1055@<license-server>`: sbatch passes that
     environment to the job, and the script's own default is only that
     placeholder.
+  * **Pass settings in the job's environment, not in an `--export` list.**
+    sbatch passes the submitting environment to the job, as for
+    `ANSYSLMD_LICENSE_FILE` above (`VAR=value sbatch ...`).
+    With an `--export` list instead (`sbatch --export=ALL,VAR=value ...`, or
+    any other value but `ALL` or `NIL`, `NONE` included), Slurm loads your
+    login environment on the job's first node with `su - <user>`, which opens
+    and closes a systemd-logind session there. On nodes where systemd-logind
+    removes a user's IPC objects once the user's last session has ended
+    (`RemoveIPC=yes`, its default), your files in `/dev/shm` on that node are
+    removed about 10 seconds later
+    ([logind.conf](https://www.freedesktop.org/software/systemd/man/latest/logind.conf.html),
+    `RemoveIPC=` and `UserStopDelaySec=`), including the shared memory that
+    MPI creates for the ranks on the node. So before MAPDL starts, the script
+    (`mapdl_wait_logind` in [`lib/mapdl-verdict.sh`](lib/mapdl-verdict.sh))
+    waits while systemd-logind closes such a session
+    (`loginctl show-user <uid> -p State` reads `closing`), at most 30 seconds,
+    and prints how long it waited; with no such session it does not wait.
 
 ## EFA settings
 
