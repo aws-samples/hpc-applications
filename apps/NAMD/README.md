@@ -347,7 +347,9 @@ values.
 - With no instance type from the instance metadata, a node that `lscpu` shows as AMD with 192 cores could be either
   type, so it gets the same check and lists, with a `NOTE:` on stderr. Any other node runs with no list, with a `NOTE:`
   that the check was skipped. The launcher reads `lscpu` only where the type changes what the job does: one process
-  below a full node, or groups that are neither whole CCDs nor half of one.
+  below a full node, or groups that are neither whole CCDs nor half of one. An m8a.48xlarge, with 192 AMD cores, is
+  such a node too, so the m8a.48xlarge row of the table under "Processes per node" holds when the instance metadata
+  names the type.
 - Other instance types and sizes get no list and no check.
 
 With one process below a full node, more cores are not always faster: on one hpc8a.96xlarge and one hpc7a.96xlarge,
