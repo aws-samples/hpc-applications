@@ -719,6 +719,11 @@ made with other layouts or kernels stay apart. It also passes the build's target
 script of a build made by `x86/build_namd_x86.sbatch` names (`--char target_cpu=<TARGET_CPU> --char isa=avx512|avx2`),
 so that records of runs of other builds stay apart too. An env script that names neither adds neither.
 
+On more than one node, the launcher also passes the EFA settings it gave NAMD's processes, as the job log's `EFA:` line
+names them (for example `--char "efa_settings=FI_EFA_MR_CACHE_ENABLE=0 FI_EFA_INTER_MAX_MEDIUM_MESSAGE_SIZE=0"`), or
+`--char "efa_settings=libfabric's defaults"` when it passed neither (see "More than one node"), so that records of
+runs made with other settings stay apart too. On one node it passes none.
+
 ## Files
 
 | File | Description |

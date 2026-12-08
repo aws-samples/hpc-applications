@@ -252,6 +252,7 @@ echo "==========================================================================
 
 # --- EFA verification (multi-node) ---------------------------------------
 echo "=== EFA / Charm++ backend sanity ==="
+EFA_CHARS=()   # the record's efa_settings: none on one node
 if [ "${NODES}" -gt 1 ]; then
   fi_info -p efa -t FI_EP_RDM > /tmp/fi_efa.$$ 2>&1
   rc=$?
@@ -298,14 +299,21 @@ if [ "${NODES}" -gt 1 ]; then
     EFA_PASS+=( -x FI_EFA_INTER_MAX_MEDIUM_MESSAGE_SIZE )
   fi
   if [ -n "${MR_CACHE}" ] && [ -n "${MEDIUM_MAX}" ]; then
-    echo "EFA: FI_EFA_MR_CACHE_ENABLE=${MR_CACHE} FI_EFA_INTER_MAX_MEDIUM_MESSAGE_SIZE=${MEDIUM_MAX}"
+    EFA_SETTINGS="FI_EFA_MR_CACHE_ENABLE=${MR_CACHE} FI_EFA_INTER_MAX_MEDIUM_MESSAGE_SIZE=${MEDIUM_MAX}"
+    echo "EFA: ${EFA_SETTINGS}"
   elif [ -n "${MR_CACHE}" ]; then
-    echo "EFA: FI_EFA_MR_CACHE_ENABLE=${MR_CACHE}, and FI_EFA_INTER_MAX_MEDIUM_MESSAGE_SIZE at libfabric's default"
+    EFA_SETTINGS="FI_EFA_MR_CACHE_ENABLE=${MR_CACHE}"
+    echo "EFA: ${EFA_SETTINGS}, and FI_EFA_INTER_MAX_MEDIUM_MESSAGE_SIZE at libfabric's default"
   elif [ -n "${MEDIUM_MAX}" ]; then
-    echo "EFA: FI_EFA_INTER_MAX_MEDIUM_MESSAGE_SIZE=${MEDIUM_MAX}, and FI_EFA_MR_CACHE_ENABLE at libfabric's default"
+    EFA_SETTINGS="FI_EFA_INTER_MAX_MEDIUM_MESSAGE_SIZE=${MEDIUM_MAX}"
+    echo "EFA: ${EFA_SETTINGS}, and FI_EFA_MR_CACHE_ENABLE at libfabric's default"
   else
+    EFA_SETTINGS="libfabric's defaults"
     echo "EFA: libfabric's defaults (each process has ${G} cores; the launcher sets FI_EFA_MR_CACHE_ENABLE=0 and FI_EFA_INTER_MAX_MEDIUM_MESSAGE_SIZE=0 with 8 or fewer)"
   fi
+  # The run's record names the settings passed, or libfabric's defaults (see the
+  # end of this script).
+  EFA_CHARS=( --char "efa_settings=${EFA_SETTINGS}" )
 else
   echo "single node — local SMP run, EFA not required"
 fi
@@ -561,6 +569,8 @@ echo "NAMDRESULT model=${MODEL} nodes=${NODES} ppn=${PPN} instance=${INSTANCE_TY
 # status: a NOTE says so. Point DYNAMODB_RECORDER at the recorder if it is not
 # found from the submit directory, and set SOURCE=<YourOrg> to tag your
 # contributions. See apps/NAMD/dynamodb/README.md and apps/BENCHMARK-RECORDERS.md.
+# On more than one node the launcher also hands the recorder the EFA settings it
+# passed, as the EFA line names them, or libfabric's defaults (efa_settings).
 REC_CORES=$(( P * (PPN + 1) ))
 if (( REC_CORES > CORES_PER_NODE )); then REC_CORES="${CORES_PER_NODE}"; fi
 TILES=off
@@ -581,6 +591,7 @@ if [ -n "${RECORDER}" ] && [ -x "${RECORDER}" ]; then
   NUM_INSTANCES="${NODES}" NUM_CORES="$(( NODES * REC_CORES ))" CORES_PER_NODE="${REC_CORES}" \
   INSTANCE_TYPE="${INSTANCE_TYPE}" RUN_DIR="${WORK}" "${RECORDER}" ${BUILD_CHARS[@]+"${BUILD_CHARS[@]}"} \
       --metric "procs_per_node=${P}" --metric "pes_per_proc=${PPN}" --char "avx512_tiles=${TILES}" \
+      ${EFA_CHARS[@]+"${EFA_CHARS[@]}"} \
     || echo "NOTE: benchmark recorder failed (non-fatal); the solve was unaffected." >&2
 else
   echo "NOTE: benchmark recorder not found; set DYNAMODB_RECORDER=/path/to/record-benchmark.sh to record." >&2

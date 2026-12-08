@@ -21,7 +21,9 @@ These tests pin:
   names them; with more cores per process, neither, and a line that says libfabric's defaults apply; a value the job
   already gives either setting kept and passed whatever the layout: one that turns its setting off (the cache's 0,
   false or OFF, the medium size's 0) brings the other to 0 too unless the job gives it, any other value leaves the
-  other at libfabric's default, and an empty value counts as none; on one node, neither;
+  other at libfabric's default, and an empty value counts as none; on one node, neither. The record's
+  --char efa_settings names the settings passed (each NAME=VALUE), or libfabric's defaults, and on one node there is
+  none;
 - the wait before mpirun while systemd-logind closes the user (loginctl's State "closing"), and none when loginctl
   gives another state, no state, or is not on the PATH;
 - the result: days/ns from the last "Benchmark time:" line, ns/day = 1 / days/ns, and the NAMDRESULT line;
@@ -681,6 +683,35 @@ def test_two_nodes_keep_the_efa_settings_the_job_already_sets(tmp_path, host_too
     assert call["efa_mr_cache"] == "1" and call["efa_medium_max"] == "65536"
     assert mpi_words(call)[-4:] == EFA_SETTINGS_PASSED
     assert "EFA: FI_EFA_MR_CACHE_ENABLE=1 FI_EFA_INTER_MAX_MEDIUM_MESSAGE_SIZE=65536" in job.out
+
+
+@pytest.mark.parametrize("procs, given, settings", [
+    pytest.param(24, {}, "FI_EFA_MR_CACHE_ENABLE=0 FI_EFA_INTER_MAX_MEDIUM_MESSAGE_SIZE=0",
+                 id="24 per node: the launcher's settings"),
+    pytest.param(1, {}, "libfabric's defaults", id="1 process per node: libfabric's defaults"),
+    pytest.param(1, {"FI_EFA_MR_CACHE_ENABLE": "1"}, "FI_EFA_MR_CACHE_ENABLE=1", id="the job's cache setting"),
+    pytest.param(1, {"FI_EFA_INTER_MAX_MEDIUM_MESSAGE_SIZE": "65536"}, "FI_EFA_INTER_MAX_MEDIUM_MESSAGE_SIZE=65536",
+                 id="the job's medium size"),
+    pytest.param(24, {"FI_EFA_MR_CACHE_ENABLE": "false"}, "FI_EFA_MR_CACHE_ENABLE=false "
+                 "FI_EFA_INTER_MAX_MEDIUM_MESSAGE_SIZE=0", id="the job's cache off as false"),
+])
+def test_on_more_than_one_node_the_record_names_the_efa_settings_passed(procs, given, settings, tmp_path,
+                                                                        host_tools):
+    """--char efa_settings, last: each setting passed as NAME=VALUE, as the EFA line names them, or libfabric's
+    defaults when the launcher passes neither."""
+    job = run(tmp_path, host_tools, nodes=2, env={"MODEL": "STMV", "PROCS_PER_NODE": str(procs), **given})
+    assert recorded(job)["args"][-2:] == ["--char", f"efa_settings={settings}"]
+
+
+@pytest.mark.parametrize("given", [{}, {"FI_EFA_MR_CACHE_ENABLE": "0"}, {"EFA_CHARS": "efa_settings=stray"}],
+                         ids=["no setting", "the job's cache off", "an EFA_CHARS in the job's environment"])
+def test_on_one_node_the_record_names_no_efa_settings(given, tmp_path, host_tools):
+    """The record ends with the kernels' char: nothing comes from a variable of the job's environment that has
+    the name the launcher gives the settings' arguments."""
+    job = run(tmp_path, host_tools, env=given)
+    args = recorded(job)["args"]
+    assert not any(arg.startswith("efa_settings=") for arg in args)
+    assert args[-2:] == ["--char", "avx512_tiles=off"], args
 
 
 @pytest.mark.parametrize("nodes", [1, 2])
@@ -1623,6 +1654,23 @@ def test_the_contribution_recorder_records_the_steps_dhfrs_run_command_ran(tmp_p
     assert "Info: NUMBER OF STEPS        0" in out and "TCL: Running for 1000 steps" in out, out
     item = dynamo_item(job.proc.stdout)
     assert (item["benchmark_case"], item["nsteps"]) == ("DHFR", "1000")
+    assert "WARN" not in job.proc.stderr and "NOTE:" not in job.proc.stderr, job.proc.stderr
+
+
+@pytest.mark.parametrize("procs, settings", [
+    (24, "FI_EFA_MR_CACHE_ENABLE=0 FI_EFA_INTER_MAX_MEDIUM_MESSAGE_SIZE=0"), (1, "libfabric's defaults")])
+def test_the_contribution_recorder_records_the_efa_settings_of_a_two_node_run(procs, settings, tmp_path, host_tools):
+    """The repository's recorder, in --dry-run: efa_settings whole, its = signs and spaces included."""
+    wrapper = tmp_path / "record-dryrun.sh"
+    recorder_script = REPO / "apps" / "NAMD" / "dynamodb" / "record-benchmark.sh"
+    wrapper.write_text(f'#!/bin/bash\nexec bash "{recorder_script}" --dry-run "$@"\n')
+    wrapper.chmod(0o755)
+    job = run(tmp_path, host_tools, nodes=2, env={"MODEL": "STMV", "PROCS_PER_NODE": str(procs),
+                                                  "DYNAMODB_RECORDER": str(wrapper),
+                                                  "OPERATING_SYSTEM": "Synthetic OS 1"})
+    started(job)
+    item = dynamo_item(job.proc.stdout)
+    assert (item["num_instances"], item["procs_per_node"], item["efa_settings"]) == ("2", str(procs), settings)
     assert "WARN" not in job.proc.stderr and "NOTE:" not in job.proc.stderr, job.proc.stderr
 
 # What 20STMV's run config is: the scripts' config with NAMD's plugin I/O and the js structure in place of the

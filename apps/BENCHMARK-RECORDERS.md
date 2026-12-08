@@ -153,6 +153,9 @@ list can be composed).
 > and `--num-iterations`, total solve time is computed as their product.
 > For anything without a dedicated flag, use `--metric name=value` (numbers) and
 > `--char name=value` (strings).
+> For NAMD, on more than one node `x86/namd-benchmark.sbatch` also passes the
+> EFA settings it gave NAMD's processes (`--char "efa_settings=<settings>"`, the
+> settings as the job log's `EFA:` line names them, or `libfabric's defaults`).
 
 ---
 
