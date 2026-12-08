@@ -48,7 +48,7 @@ sbatch ior.sbatch
 IOR_FILEMODE=ssf IOR_API=MPIIO IOR_TRANSFER=4m sbatch ior.sbatch
 
 # Scale out to 8 nodes and push more ranks per node
-sbatch -N 8 --export=ALL,IOR_TASKS_PER_NODE=16 ior.sbatch
+IOR_TASKS_PER_NODE=16 sbatch -N 8 ior.sbatch
 
 # Use Intel MPI
 IOR_MPI=intelmpi sbatch ior.sbatch
@@ -76,6 +76,10 @@ IOR_MDTEST=1 sbatch ior.sbatch
 | `IOR_EXTRA` | *(empty)* | Extra arguments appended to the `ior` command line |
 
 The number of nodes and the partition/constraint come from the usual SBATCH directives (`-N`, `--partition`, `--constraint`); edit the defaults at the top of `ior.sbatch` for your cluster.
+
+### Passing settings
+
+Pass the settings above in the job's environment, as the examples do (`IOR_TASKS_PER_NODE=16 sbatch ...`): sbatch passes its environment to the job. With an `--export` list instead (`sbatch --export=ALL,IOR_TASKS_PER_NODE=16 ...`, or any other value but `ALL` or `NIL`, `NONE` included), Slurm loads your login environment on the job's first node with `su - <user>`, which opens and closes a systemd-logind session there. On nodes where systemd-logind removes a user's IPC objects once the user's last session has ended (`RemoveIPC=yes`, its default), your files in `/dev/shm` on that node are removed about 10 seconds later ([logind.conf](https://www.freedesktop.org/software/systemd/man/latest/logind.conf.html), `RemoveIPC=` and `UserStopDelaySec=`), including the shared memory that MPI creates for the ranks on the node. So before IOR starts, `ior.sbatch` waits while systemd-logind closes such a session (`loginctl show-user <uid> -p State` reads `closing`), at most 30 seconds, and prints how long it waited; with no such session it does not wait.
 
 ## Amazon FSx for Lustre best practices
 
