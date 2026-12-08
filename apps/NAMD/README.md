@@ -294,7 +294,11 @@ messages.
 The tables give STMV's speed on more than one node against one node of the same type at the same layout (higher is
 faster; 2.00× is twice as fast), from 10,000-step runs, on two bases: the launcher's result, the run's last
 `Benchmark time:` line, which NAMD prints in the first 1,000 steps whatever the run's length; and the mean time per
-step of steps 5,001 to 10,000.
+step of steps 5,001 to 10,000. Each value is a ratio of means, the mean time per step of its reference runs over that
+of its own runs. The reference is one node of the same type at the same layout or, in the third table's "Against 24"
+columns, 24 processes per node on the same nodes. The values rest on 1 to 3 runs on more than one node (1 for most rows
+of the second table and for the third table's 2, 4 and 8 nodes), and 2 to 8 on one node. They are means, not the
+medians of [Performance](#performance).
 
 | hpc8a.96xlarge, 24 processes per node of 7 worker threads (8 cores each) | With the two settings: the launcher's result | With them: steps 5,001 to 10,000 | Without them: the launcher's result | Without them: steps 5,001 to 10,000 |
 |---|--:|--:|--:|--:|
@@ -335,10 +339,12 @@ step of steps 5,001 to 10,000.
   times as fast, and at 1, 2 and 4 it was 0.89 to 1.04 times as fast with them. At 12 processes per node the runs used
   the settings only.
 - On one node the settings changed the time per step by no more than the runs' own spread. Messages of 1 MiB or more
-  are copied too, instead of read by the other node's device (RDMA read): STMV on two nodes sends none, a larger system
-  or more nodes might.
+  are copied too, instead of read by the other node's device (RDMA read): STMV on two nodes, with libfabric's defaults,
+  made one RDMA read in a 10,000-step run; a larger system or more nodes might make more.
 - These figures are for STMV with the launcher's build, from 10,000-step runs. [Performance](#performance) gives every
-  system measured on more than one node, from 1,000-step runs with the two settings at 8 and 4 cores per process.
+  system measured on more than one node, from 1,000-step runs with the two settings at 8 and 4 cores per process. For
+  24 processes per node on two hpc8a.96xlarge nodes it gives 2.03× against one node, where three pairs of nodes gave
+  1.81× to 1.94× here: both are the launcher's result, of a run's first 1,000 steps, from other runs on other nodes.
 
 ## Cores per node on hpc8a.96xlarge and hpc7a.96xlarge
 
