@@ -90,10 +90,11 @@ def test_the_user_data_does_not_hold_the_password(user_data):
 
 
 def test_the_user_data_reads_the_password_from_the_secret(user_data):
+    """One read, in the function that joins the domain, which returns its error when the read fails."""
     text, _, values = user_data
     reads = [line.strip() for line in text.splitlines() if "get-secret-value" in line]
     assert reads == ['ADMIN_PW=$(aws secretsmanager get-secret-value --secret-id "' + values[SECRET] + '" '
-                     '--query SecretString --output text --region "us-east-2")'], reads
+                     '--query SecretString --output text --region "us-east-2") || return'], reads
 
 
 @pytest.mark.skipif(BASH is None, reason="needs bash")

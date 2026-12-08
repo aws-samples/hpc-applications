@@ -5,3 +5,6 @@ hypothesis>=6.0
 pytest>=7.0
 # Reads the CloudFormation templates (tests/cfn_template.py).
 pyyaml>=6.0
+# Evaluates the AWS CLI --query expressions of the AD template's user data, as the AWS CLI does
+# (tests/ad_template_user_data.py).
+jmespath>=1.0

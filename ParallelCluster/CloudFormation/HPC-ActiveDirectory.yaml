@@ -13,6 +13,13 @@ Parameters:
     MaxLength: 64
     AllowedPattern: (?=^.{8,64}$)((?=.*\d)(?=.*[A-Z])(?=.*[a-z])|(?=.*\d)(?=.*[^A-Za-z0-9\s])(?=.*[a-z])|(?=.*[^A-Za-z0-9\s])(?=.*[A-Z])(?=.*[a-z])|(?=.*\d)(?=.*[A-Z])(?=.*[^A-Za-z0-9\s]))^.*
     NoEcho: true
+  UserPassword:
+    Description: Password of user000, the directory's ready-made user account. Use one other than the admin password. Active Directory refuses a password that contains user000, in upper or lower case.
+    Type: String
+    MinLength: 8
+    MaxLength: 64
+    AllowedPattern: (?=^.{8,64}$)((?=.*\d)(?=.*[A-Z])(?=.*[a-z])|(?=.*\d)(?=.*[^A-Za-z0-9\s])(?=.*[a-z])|(?=.*[^A-Za-z0-9\s])(?=.*[A-Z])(?=.*[a-z])|(?=.*\d)(?=.*[A-Z])(?=.*[^A-Za-z0-9\s]))^.*
+    NoEcho: true
   Vpc:
     Description: VPC ID to create the Directory Service.
     Type: String
@@ -166,7 +173,8 @@ Resources:
       DirectoryId: !Ref Directory
 
   # -----------------------------------------------------------------------------
-  # Domain admin bootstrap node: joins AD, creates seed users, generates LDAPS cert.
+  # Domain admin bootstrap node: the first node joins AD, creates the seed users and generates the LDAPS cert; a
+  # replacement node joins AD when the admin password still works.
   # -----------------------------------------------------------------------------
   # The node opens every connection it needs itself, and its role lets Session Manager reach it: no inbound rule.
   AdDomainAdminNodeSecurityGroup:
@@ -219,6 +227,14 @@ Resources:
                 Effect: Allow
                 Resource: !Ref AdminPasswordSecret
           PolicyName: GetAdminPasswordSecret
+        # The node asks whether the domain certificate secret has a current version, and reads no value.
+        - PolicyDocument:
+            Statement:
+              - Action:
+                  - secretsmanager:DescribeSecret
+                Effect: Allow
+                Resource: !Ref DomainCertificateSecret
+          PolicyName: DescribeDomainCertificateSecret
 
   JoinProfile:
     Type: AWS::IAM::InstanceProfile
@@ -280,25 +296,52 @@ Resources:
             EOF
             sed -i 's/PEERDNS=.*/PEERDNS=no/' /etc/sysconfig/network-scripts/ifcfg-eth0
             chattr +i /etc/resolv.conf
+            # The first node creates ReadOnlyUser, user000 and the domain certificate. At a stack update, CloudFormation
+            # replaces the node when a newer Amazon Linux 2 image is out, and the new node finds them made: the domain
+            # certificate secret then has a current version. Before anything else, the node asks Secrets Manager only
+            # for the secret's version labels (DescribeSecret), never for its value.
+            CURRENT_VERSIONS='length(values(VersionIdsToStages || `{}`)[?contains(@, `"AWSCURRENT"`)])'
+            CURRENT_CERTIFICATES=$(aws secretsmanager describe-secret --secret-id "${DomainCertificateSecretArn}" --query "$CURRENT_VERSIONS" --output text --region "${AWS::Region}")
             # The password comes from Secrets Manager when the node starts: the user data does not hold it.
-            ADMIN_PW=$(aws secretsmanager get-secret-value --secret-id "${AdminPasswordSecretArn}" --query SecretString --output text --region "${AWS::Region}")
-            echo "$ADMIN_PW" | sudo realm join -U Admin "${DirectoryDomain}"
-            sleep 10
-            echo "Registering ReadOnlyUser..."
-            echo "$ADMIN_PW" | adcli create-user -x -U Admin --domain="${DirectoryDomain}" --display-name=ReadOnlyUser ReadOnlyUser
-            sleep 0.5
-            echo "Registering User..."
-            echo "$ADMIN_PW" | adcli create-user -x -U Admin --domain="${DirectoryDomain}" --display-name=user000 user000
-            echo "Creating domain certificate..."
-            PRIVATE_KEY="${DirectoryDomain}.key"
-            CERTIFICATE="${DirectoryDomain}.crt"
-            printf '.\n.\n.\n.\n.\n%s\n.\n' "${DirectoryDomain}" | openssl req -x509 -sha256 -nodes -newkey rsa:2048 -keyout "$PRIVATE_KEY" -days 365 -out "$CERTIFICATE"
-            echo "Storing domain private key to Secrets Manager..."
-            aws secretsmanager put-secret-value --secret-id "${DomainPrivateKeySecretArn}" --secret-string "file://$PRIVATE_KEY" --region "${AWS::Region}"
-            echo "Storing domain certificate to Secrets Manager..."
-            aws secretsmanager put-secret-value --secret-id "${DomainCertificateSecretArn}" --secret-string "file://$CERTIFICATE" --region "${AWS::Region}"
-            echo "Deleting private key and certificate from local file system..."
-            rm -rf "$PRIVATE_KEY" "$CERTIFICATE"
+            join_domain() {
+              ADMIN_PW=$(aws secretsmanager get-secret-value --secret-id "${AdminPasswordSecretArn}" --query SecretString --output text --region "${AWS::Region}") || return
+              echo "$ADMIN_PW" | sudo realm join -U Admin "${DirectoryDomain}"
+            }
+            case "$CURRENT_CERTIFICATES" in
+              0)
+                join_domain
+                sleep 10
+                echo "Registering ReadOnlyUser..."
+                echo "$ADMIN_PW" | adcli create-user -x -U Admin --domain="${DirectoryDomain}" --display-name=ReadOnlyUser ReadOnlyUser
+                sleep 0.5
+                echo "Registering User..."
+                echo "$ADMIN_PW" | adcli create-user -x -U Admin --domain="${DirectoryDomain}" --display-name=user000 user000
+                echo "Creating domain certificate..."
+                PRIVATE_KEY="${DirectoryDomain}.key"
+                CERTIFICATE="${DirectoryDomain}.crt"
+                printf '.\n.\n.\n.\n.\n%s\n.\n' "${DirectoryDomain}" | openssl req -x509 -sha256 -nodes -newkey rsa:2048 -keyout "$PRIVATE_KEY" -days 365 -out "$CERTIFICATE"
+                echo "Storing domain private key to Secrets Manager..."
+                aws secretsmanager put-secret-value --secret-id "${DomainPrivateKeySecretArn}" --secret-string "file://$PRIVATE_KEY" --region "${AWS::Region}"
+                echo "Storing domain certificate to Secrets Manager..."
+                aws secretsmanager put-secret-value --secret-id "${DomainCertificateSecretArn}" --secret-string "file://$CERTIFICATE" --region "${AWS::Region}"
+                echo "Deleting private key and certificate from local file system..."
+                rm -rf "$PRIVATE_KEY" "$CERTIFICATE"
+                ;;
+              1)
+                echo "The domain certificate secret has a value: the users and the certificate are made already"
+                # The directory's password policy expires passwords, the admin password included. A replacement node
+                # that cannot join the domain is left out of it, and signals all the same.
+                if join_domain; then
+                  echo "The node joined the domain"
+                else
+                  echo "The node could not join the domain and is left out of it: to join it, run sudo realm join -U Admin ${DirectoryDomain} with the directory's admin password"
+                fi
+                ;;
+              *)
+                echo "Unexpected count of current domain certificate versions: $CURRENT_CERTIFICATES"
+                exit 1
+                ;;
+            esac
             /opt/aws/bin/cfn-signal -e "$?" --stack "${AWS::StackName}" --resource AdDomainAdminNode --region "${AWS::Region}"
           - DirectoryDomain: !GetAtt Prep.DomainName
             AdminPasswordSecretArn: !Ref AdminPasswordSecret
@@ -308,7 +351,16 @@ Resources:
             DomainPrivateKeySecretArn: !Ref DomainPrivateKeySecret
 
   # -----------------------------------------------------------------------------
-  # Post custom resource: rotate seeded user passwords, stop bootstrap node.
+  # Post custom resource: sets the passwords of the directory's users, stops the domain admin node.
+  # ReadOnlyUser, the account ParallelCluster's SSSD binds as, gets a password of its own: PostLambda makes it,
+  # sets it in the directory, then stores it in ReadOnlyPasswordSecret. user000 gets the UserPassword parameter's.
+  # On a stack update, user000 first gets UserPassword again if it changed. Then Post gives ReadOnlyUser and the
+  # secret a new password if the secret is empty or holds a password that the template's parameters give: a stack
+  # made from an earlier version of this template holds the admin password there. Only the secret's current version
+  # then keeps a staging label. Last, on every update, a rollback included, Post stops the domain admin node, as on a
+  # create: an update may have replaced it or restarted it. A running cluster keeps ReadOnlyUser's earlier password
+  # in its SSSD configuration until its compute fleet is stopped and
+  # /opt/parallelcluster/scripts/directory_service/update_directory_service_password.sh has run on its head node.
   # -----------------------------------------------------------------------------
   PostRole:
     Type: AWS::IAM::Role
@@ -352,13 +404,16 @@ Resources:
                 Resource: !Sub
                   - arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/${InstanceId}
                   - { InstanceId: !Ref AdDomainAdminNode }
-        - PolicyName: PutPasswordSecret
+        - PolicyName: ReadOnlyPasswordSecret
           PolicyDocument:
             Version: 2012-10-17
             Statement:
               - Effect: Allow
                 Action:
+                  - secretsmanager:GetSecretValue
                   - secretsmanager:PutSecretValue
+                  - secretsmanager:DescribeSecret
+                  - secretsmanager:UpdateSecretVersionStage
                 Resource: !Ref ReadOnlyPasswordSecret
 
   # PostLambda logs here: events are kept 30 days, and the group is deleted with the stack.
@@ -368,6 +423,30 @@ Resources:
     Type: AWS::Logs::LogGroup
     Properties:
       RetentionInDays: 30
+
+  # PostRole may not write to /aws/lambda/<PostLambda's name>, the log group that Lambda writes a function's logs
+  # to when the function names none, as PostLambda did in the versions of this template before it had
+  # PostLambdaLogGroup. In the rollback of a failed update of a stack made from one of them, CloudFormation can run
+  # that earlier code for Post's rollback request. The deny is a policy of its own, which Post depends on:
+  # CloudFormation deletes a resource that an update created only once the rollback has put the stack back, so the
+  # deny holds while the earlier code runs.
+  PostLambdaDefaultLogGroupDeny:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: DenyPostLambdaDefaultLogGroup
+      Roles:
+        - !Ref PostRole
+      PolicyDocument:
+        Version: 2012-10-17
+        Statement:
+          - Effect: Deny
+            Action:
+              - logs:CreateLogGroup
+              - logs:CreateLogStream
+              - logs:PutLogEvents
+            Resource:
+              - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${PostLambda}
+              - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${PostLambda}:*
 
   PostLambda:
     Type: AWS::Lambda::Function
@@ -389,6 +468,7 @@ Resources:
           import boto3
           import logging
           import random
+          import secrets
           import string
 
           logger = logging.getLogger()
@@ -398,58 +478,166 @@ Resources:
           ec2 = boto3.client("ec2")
           sm = boto3.client("secretsmanager")
 
+          # ReadOnlyUser's password: 32 letters and digits, with at least one upper-case letter, one lower-case
+          # letter and one digit. These are three of the four kinds of character that Active Directory's complexity
+          # rule counts, and none of them needs quoting in SSSD's configuration or in ParallelCluster's
+          # update_directory_service_password.sh.
+          READ_ONLY_PASSWORD_LENGTH = 32
+          READ_ONLY_PASSWORD_CHARACTERS = string.ascii_letters + string.digits
+
+          # On an update, the domain admin node may be new (CloudFormation replaces it when a newer Amazon Linux 2
+          # image is out) or restarted (to apply new user data), and PostRole's permission to stop it names the new
+          # node moments before: the stop is tried up to STOP_ATTEMPTS times, STOP_RETRY_SECONDS apart.
+          STOP_ATTEMPTS = 6
+          STOP_RETRY_SECONDS = 10
+
           def create_physical_resource_id():
               alnum = string.ascii_uppercase + string.ascii_lowercase + string.digits
               return ''.join(random.choice(alnum) for _ in range(16))
 
           def redact_passwords(value):
               # A copy of value in which every key whose name contains "password", in any case, maps to
-              # "[REDACTED]", at any depth of nested dicts and lists: the event carries the password as
-              # AdminPassword, ReadOnlyPassword and UserPassword, in ResourceProperties and, on an update,
-              # in OldResourceProperties.
+              # "[REDACTED]", at any depth of nested dicts and lists: the event carries passwords as AdminPassword
+              # and UserPassword, in ResourceProperties and, on an update, in OldResourceProperties, where an
+              # earlier version of this template also gave ReadOnlyPassword.
               if isinstance(value, dict):
                   return {k: "[REDACTED]" if "password" in k.lower() else redact_passwords(v) for k, v in value.items()}
               if isinstance(value, list):
                   return [redact_passwords(v) for v in value]
               return value
 
+          def new_read_only_password():
+              while True:
+                  password = ''.join(secrets.choice(READ_ONLY_PASSWORD_CHARACTERS)
+                                     for _ in range(READ_ONLY_PASSWORD_LENGTH))
+                  if (any(c.isupper() for c in password) and any(c.islower() for c in password)
+                          and any(c.isdigit() for c in password)):
+                      return password
+
+          def secret_value(secret_arn):
+              # The secret's current value, or None while it has none.
+              try:
+                  return sm.get_secret_value(SecretId=secret_arn)['SecretString']
+              except sm.exceptions.ResourceNotFoundException:
+                  return None
+
+          def set_read_only_user(directory_id, secret_arn, given_passwords):
+              # ReadOnlyUser keeps the password its secret holds, unless the secret is empty or holds one of
+              # given_passwords, the passwords the template's parameters give. Then both get a new password: the
+              # directory first, then the secret. Whatever fails, the secret holds a password of its own only when
+              # the directory has it, so the next update gives both a new password, or finds them in step.
+              current = secret_value(secret_arn)
+              if current is not None and current not in given_passwords:
+                  logger.info('ReadOnlyUser keeps the password its secret holds')
+              else:
+                  password = new_read_only_password()
+                  ds.reset_user_password(DirectoryId=directory_id, UserName='ReadOnlyUser', NewPassword=password)
+                  try:
+                      sm.put_secret_value(SecretId=secret_arn, SecretString=password)
+                  except Exception:
+                      # A put whose response was lost may have gone through, so the secret is read again, and
+                      # ReadOnlyUser is set back to the password it holds if that is not the new one. If the secret
+                      # cannot be read again, ReadOnlyUser keeps the new password: the secret holds either that one
+                      # or the one it held before, which the next update replaces.
+                      try:
+                          held = secret_value(secret_arn)
+                      except Exception:
+                          held = None
+                          logger.error('The secret could not be read again: ReadOnlyUser keeps its new password')
+                      if held is not None and held != password:
+                          logger.error("The secret could not be changed: ReadOnlyUser is set back to the secret's value")
+                          ds.reset_user_password(DirectoryId=directory_id, UserName='ReadOnlyUser', NewPassword=held)
+                      raise
+                  logger.info('ReadOnlyUser has a new password, stored in its secret')
+              # Only the current version keeps a staging label, so that GetSecretValue reads no earlier value by
+              # label (AWSPREVIOUS).
+              versions = sm.describe_secret(SecretId=secret_arn).get('VersionIdsToStages', {})
+              for version_id, stages in versions.items():
+                  if 'AWSCURRENT' not in stages:
+                      for stage in stages:
+                          sm.update_secret_version_stage(SecretId=secret_arn, VersionStage=stage,
+                                                         RemoveFromVersionId=version_id)
+                          logger.info('Staging label %s removed from an earlier version of the secret', stage)
+
+          def error_code(error):
+              # The AWS error code, or the exception's type: never a message, which could quote a value. An error
+              # that carries no AWS response, as botocore's timeouts and connection errors do, gives its type.
+              response = getattr(error, 'response', None)
+              code = response.get('Error', {}).get('Code') if isinstance(response, dict) else None
+              return code or type(error).__name__
+
+          def stop_admin_node(instance_id):
+              # The stop changes no password, so a node that still cannot be stopped is left running, with the
+              # error code in the log, and the update, or its rollback, is not failed for it.
+              for attempt in range(1, STOP_ATTEMPTS + 1):
+                  try:
+                      ec2.stop_instances(InstanceIds=[instance_id])
+                      logger.info('The domain admin node is being stopped')
+                      return
+                  except Exception as error:
+                      if attempt == STOP_ATTEMPTS:
+                          logger.error('The domain admin node could not be stopped (%s): it is left running',
+                                       error_code(error))
+                          return
+                      time.sleep(STOP_RETRY_SECONDS)
+
           def handler(event, context):
               print(redact_passwords(event))
               print('boto version {}'.format(boto3.__version__))
 
-              directory_id = event['ResourceProperties']['DirectoryId']
-              instance_id = event['ResourceProperties']['AdminNodeInstanceId']
-              read_only_password = event['ResourceProperties']['ReadOnlyPassword']
-              user_password = event['ResourceProperties']['UserPassword']
-              admin_password = event['ResourceProperties']['AdminPassword']
-              password_secret_arn = event['ResourceProperties']['PasswordSecretArn']
+              properties = event['ResourceProperties']
+              previous = event.get('OldResourceProperties', {})
+              given_passwords = {properties.get(k) for k in ('AdminPassword', 'UserPassword')}
+              given_passwords |= {previous.get(k) for k in ('AdminPassword', 'UserPassword', 'ReadOnlyPassword')}
+              given_passwords.discard(None)
 
               response_data = {}
               reason = None
               response_status = cfnresponse.SUCCESS
+              physical_resource_id = event.get('PhysicalResourceId') or create_physical_resource_id()
+              try:
+                  if event['RequestType'] == 'Create':
+                      response_data['Message'] = 'Resource creation successful!'
+                      directory_id = properties['DirectoryId']
+                      set_read_only_user(directory_id, properties['PasswordSecretArn'], given_passwords)
+                      ds.reset_user_password(DirectoryId=directory_id, UserName='user000',
+                                             NewPassword=properties['UserPassword'])
+                      ds.reset_user_password(DirectoryId=directory_id, UserName='Admin',
+                                             NewPassword=properties['AdminPassword'])
+                      ec2.stop_instances(InstanceIds=[properties['AdminNodeInstanceId']])
+                  elif event['RequestType'] == 'Update':
+                      if 'ReadOnlyPassword' not in properties:
+                          # An update to this version of the template. An update back to an earlier version (a
+                          # rollback) gives ReadOnlyPassword: as the earlier code did on every update, no password
+                          # changes. user000 gets UserPassword when it changed, so a password that user000 set for
+                          # itself is kept by any other update. It comes first, so a UserPassword that the directory
+                          # refuses fails the update before ReadOnlyUser and its secret change.
+                          if properties['UserPassword'] != previous.get('UserPassword'):
+                              ds.reset_user_password(DirectoryId=properties['DirectoryId'], UserName='user000',
+                                                     NewPassword=properties['UserPassword'])
+                              logger.info('user000 has the password the UserPassword parameter gives')
+                          set_read_only_user(properties['DirectoryId'], properties['PasswordSecretArn'],
+                                             given_passwords)
+                      # Last, as on a create, the domain admin node is stopped: an update, or its rollback, may have
+                      # replaced it or restarted it.
+                      stop_admin_node(properties['AdminNodeInstanceId'])
+              except Exception as error:
+                  response_status = cfnresponse.FAILED
+                  reason = '{} failed: {}'.format(event['RequestType'], error_code(error))
+                  logger.error(reason)
 
-              if event['RequestType'] == 'Create':
-                  response_data['Message'] = 'Resource creation successful!'
-                  physical_resource_id = create_physical_resource_id()
-                  ds.reset_user_password(DirectoryId=directory_id, UserName='ReadOnlyUser', NewPassword=read_only_password)
-                  ds.reset_user_password(DirectoryId=directory_id, UserName='user000', NewPassword=user_password)
-                  ds.reset_user_password(DirectoryId=directory_id, UserName='Admin', NewPassword=admin_password)
-                  sm.put_secret_value(SecretId=password_secret_arn, SecretString=read_only_password)
-                  ec2.stop_instances(InstanceIds=[instance_id])
-              else:
-                  physical_resource_id = event['PhysicalResourceId']
-
-              cfnresponse.send(event, context, response_status, response_data, physical_resource_id, reason)
+              cfnresponse.send(event, context, response_status, response_data, physical_resource_id, reason=reason)
 
   Post:
     Type: Custom::PostLambda
+    DependsOn:
+      - PostLambdaDefaultLogGroupDeny
     Properties:
       ServiceToken: !GetAtt PostLambda.Arn
       AdminNodeInstanceId: !Ref AdDomainAdminNode
       DirectoryId: !Ref Directory
-      UserPassword: !Ref AdminPassword
+      UserPassword: !Ref UserPassword
       AdminPassword: !Ref AdminPassword
-      ReadOnlyPassword: !Ref AdminPassword
       PasswordSecretArn: !Ref ReadOnlyPasswordSecret
 
   # -----------------------------------------------------------------------------
@@ -471,6 +659,9 @@ Resources:
         - "DomainPrivateKeySecret-${StackIdSuffix}"
         - { StackIdSuffix: !Select [1, !Split ['/', !Ref 'AWS::StackId']] }
 
+  # ReadOnlyUser's password, for ParallelCluster's DirectoryService/PasswordSecretArn. Post makes it and stores it
+  # here; the template gives the secret no value, so CloudFormation never changes it, and the secret and the
+  # directory change together, in Post.
   ReadOnlyPasswordSecret:
     Type: AWS::SecretsManager::Secret
     Properties:
@@ -804,13 +995,16 @@ Resources:
       DomainCertificateArn: !GetAtt DomainCertificateSetup.DomainCertificateArn
 
   # -----------------------------------------------------------------------------
-  # Managed policy that lets cluster nodes read the domain cert secret.
+  # Managed policy that lets cluster nodes read the domain cert secret, and only that secret.
+  # When ParallelCluster makes the head node's role, it gives it its own permission to read
+  # DirectoryService/PasswordSecretArn (ReadOnlyPasswordSecret), and the compute nodes take SSSD's configuration
+  # from the head node. A head node with an instance role or profile of its own (HeadNode/Iam/InstanceRole or
+  # InstanceProfile) gets no such permission: give that role secretsmanager:GetSecretValue on ReadOnlyPasswordSecret.
   # -----------------------------------------------------------------------------
   DomainCertificateSecretReadPolicy:
     Type: AWS::IAM::ManagedPolicy
     DependsOn:
       - DomainCertificateSecret
-      - ReadOnlyPasswordSecret
     Properties:
       ManagedPolicyName: !Sub
         - "DomainCertificateSecretReadPolicy-${StackIdSuffix}"
@@ -823,7 +1017,6 @@ Resources:
               - secretsmanager:GetSecretValue
             Resource:
               - !Ref DomainCertificateSecret
-              - !Ref ReadOnlyPasswordSecret
 
 Outputs:
   VpcId:
