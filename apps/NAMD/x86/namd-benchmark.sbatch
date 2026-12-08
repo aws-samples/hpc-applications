@@ -153,10 +153,11 @@ fi
 # is 23, 47, 71, 95, 119, 143, 167, 191 or 192, and any other value stops the
 # job here, before anything runs. Below a full node, the threads are pinned to
 # the flexible-cores list of PPN + 1 cores: the communication thread to its
-# first core (+commap), the worker threads to the others (+pemap). With more
-# than one process per node, each process's G cores must be whole CCDs, or half
-# of one, so that every CCD holds the same threads: P = 1, 2, 3, 4, 6, 8, 12, 24
-# or 48 (at 48, two processes of 4 cores on each CCD).
+# first core (+commap), the worker threads to the others (+pemap). More than one
+# process per node fills the node, so every CCD then holds 8 threads whatever P
+# is: the launcher takes only processes whose G cores are whole CCDs, or half of
+# one, P = 1, 2, 3, 4, 6, 8, 12, 24 or 48 (at 48, two processes of 4 cores on
+# each CCD), and any other P stops the job here.
 # With no instance type from the instance metadata, a node that lscpu shows as
 # AMD with 192 cores (sockets x cores per socket) could be either type and gets
 # the same check and lists; any other node runs with no list, with a NOTE on
@@ -204,7 +205,7 @@ esac
 MAP_ARGS=()
 if [ -n "${FLEX_NODE}" ] && (( P > 1 )); then
   (( G % 8 == 0 || G == 4 )) \
-    || fail "PROCS_PER_NODE=${P} gives each process ${G} cores, which would load the 24 CCDs of ${FLEX_NODE} unevenly; on ${FLEX_ON} use PROCS_PER_NODE=1, 2, 3, 4, 6, 8, 12, 24 or 48 (see Utils/flexible-cores/)"
+    || fail "PROCS_PER_NODE=${P} gives each process ${G} cores: on ${FLEX_ON} the launcher takes only processes whose cores are whole CCDs of 8 cores or half of one, PROCS_PER_NODE=1, 2, 3, 4, 6, 8, 12, 24 or 48 (see Utils/flexible-cores/)"
 elif [ -n "${FLEX_NODE}" ]; then
   case "${PPN}" in
     191|192) ;;   # the whole node

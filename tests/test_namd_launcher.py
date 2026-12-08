@@ -1196,9 +1196,12 @@ def test_more_than_one_process_takes_ppn_g_minus_1_only(tmp_path, host_tools):
     started(run(tmp_path / "95", host_tools, env={"PROCS_PER_NODE": "2", "PPN": "95"}))
 
 
-def procs_error(procs: int, node: str, on: str) -> str:
-    return (f"ERROR: PROCS_PER_NODE={procs} gives each process {192 // procs} cores, which would load the 24 CCDs of "
-            f"{node} unevenly; on {on} use PROCS_PER_NODE=1, 2, 3, 4, 6, 8, 12, 24 or 48 (see Utils/flexible-cores/)")
+def procs_error(procs: int, on: str) -> str:
+    """The refusal of a P whose groups are neither whole CCDs nor half of one: it states that rule. A full node gives
+    every CCD 8 threads whatever P is, so the message says nothing of an uneven load."""
+    return (f"ERROR: PROCS_PER_NODE={procs} gives each process {192 // procs} cores: on {on} the launcher takes only "
+            "processes whose cores are whole CCDs of 8 cores or half of one, PROCS_PER_NODE=1, 2, 3, 4, 6, 8, 12, 24 or "
+            "48 (see Utils/flexible-cores/)")
 
 
 @pytest.mark.parametrize("procs", [16, 32, 64, 96])
@@ -1206,7 +1209,7 @@ def procs_error(procs: int, node: str, on: str) -> str:
 def test_on_hpc8a_and_hpc7a_groups_that_are_neither_whole_ccds_nor_half_of_one_stop_the_job(itype, procs, tmp_path,
                                                                                             host_tools):
     job = run(tmp_path, host_tools, itype=itype, builds=ALL_TARGETS, env={"PROCS_PER_NODE": str(procs)})
-    assert_refused(job, procs_error(procs, itype, "this type"))
+    assert_refused(job, procs_error(procs, "this type"))
 
 
 @pytest.mark.parametrize("itype", FLEX_TYPES)
@@ -1230,7 +1233,7 @@ def test_on_hpc8a_and_hpc7a_48_processes_take_half_a_ccd_each(itype, tmp_path, h
 
 def test_with_no_type_lscpu_decides_for_groups_that_are_not_whole_ccds(tmp_path, host_tools):
     job = run(tmp_path / "amd", host_tools, imds="none", env={"PROCS_PER_NODE": "16", "STUB_LSCPU": "amd-192"})
-    assert_refused(job, procs_error(16, "this 192-core AMD node", "this node"))
+    assert_refused(job, procs_error(16, "this node"))
     assert NOTE_APPLY in job.err
     job = run(tmp_path / "intel", host_tools, imds="none", env={"PROCS_PER_NODE": "16", "STUB_LSCPU": "intel-192"})
     assert_whole_groups(started(job), 192, 16)
