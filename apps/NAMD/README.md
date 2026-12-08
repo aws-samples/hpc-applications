@@ -210,6 +210,11 @@ on one node too (see [Best practices in brief](#best-practices-in-brief) and [Pe
 
 - P divides the node's cores, C, into groups of G = C / P consecutive cores, one group per process, with at least two
   cores each.
+- C is the number of CPUs the job has on the node (Slurm's `SLURM_CPUS_ON_NODE`), which the launcher takes as cores.
+  With simultaneous multithreading on, those CPUs are hardware threads, and a full node's layout puts a thread on each
+  of them, so two of the job's threads share each core. The launcher then prints a `NOTE:` (when `/proc/cpuinfo` shows
+  a socket more hardware threads than cores) and runs as asked: the layouts here, and the results under
+  [Performance](#performance), are for one thread per core.
 - On a full node, which more than one process per node always is, each process takes its group: its communication
   thread the group's first core, and its `PPN` = G − 1 worker threads the other cores. In NAMD's list syntax that is
   `+commap 0-<C-1>:<G> +pemap 1-<C-1>:<G>.<G-1>`; with P = 1 and `PPN` = C − 1, the communication thread takes core 0

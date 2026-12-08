@@ -40,6 +40,8 @@ These tests pin:
 - the build: with NAMD_ENV unset, the build of the node's instance family under BASE_DIR/x86_64/<version>-<family>/
   (the highest version), else the only build there, with a NOTE, else a stop that asks for NAMD_ENV; and an AVX-512
   build on a CPU without AVX-512, refused before anything runs;
+- a node with simultaneous multithreading on (/proc/cpuinfo gives a socket more hardware threads than cores): the job
+  runs as asked, with a NOTE that the README's layouts are for one thread per core;
 - cores per node on hpc8a.96xlarge and hpc7a.96xlarge, with one process per node: PPN 23, 47, 71, 95, 119, 143 and
   167 pin the communication thread to the first core of the flexible-cores list of PPN + 1 cores in
   Utils/flexible-cores/hello-cpu.openmpi.explicit.sbatch and the PEs to the rest, which puts (PPN + 1) / 24 threads on
@@ -941,6 +943,38 @@ def test_an_avx2_build_runs_on_a_cpu_with_avx512_too(tmp_path, host_tools):
     job = run(tmp_path, host_tools, builds=(("3.0.2-hpc6a", {"NAMD_TARGET_CPU": "hpc6a", "NAMD_ISA": "avx2"}),),
               env={"NAMD_ENV": str(tmp_path / "base" / "x86_64" / "3.0.2-hpc6a" / "namd-3.0.2-x86-env.sh")})
     started(job)
+
+
+def cpuinfo_with_threads(threads: int, cores: int) -> str:
+    """A /proc/cpuinfo with AVX-512, whose sockets have `threads` hardware threads (siblings) on `cores` cores."""
+    return (f"processor\t: 0\nphysical id\t: 0\nsiblings\t: {threads}\ncore id\t\t: 0\ncpu cores\t: {cores}\n"
+            "flags\t\t: fpu sse2 avx avx2 fma avx512f avx512dq avx512bw avx512vl\n")
+
+
+SMT_NOTE = re.compile(r"NOTE: \S*cpuinfo shows 192 hardware threads per socket on 96 cores \(simultaneous "
+                      r"multithreading\): the launcher takes the 384 CPUs the job has on this node as cores, and the "
+                      r"README's layouts are for one thread per core \(in ParallelCluster, "
+                      r"DisableSimultaneousMultithreading: true\)")
+
+
+def test_with_simultaneous_multithreading_on_the_job_runs_as_asked_with_a_note(tmp_path, host_tools):
+    """A c8i.96xlarge with SMT on: Slurm gives the job 384 CPUs, which the launcher takes as cores, as before; a NOTE
+    says the node runs more than one hardware thread per core."""
+    job = run(tmp_path, host_tools, itype="c8i.96xlarge", builds=ALL_TARGETS, cpuinfo=cpuinfo_with_threads(192, 96),
+              env={"SLURM_CPUS_ON_NODE": "384", "PROCS_PER_NODE": "24"})
+    call = started(job)
+    assert namd_words(call)[1:3] == ["+ppn", "15"] and maps(call) == ("0-383:16", "1-383:16.15")
+    assert [line for line in job.err if SMT_NOTE.fullmatch(line)] != [], job.err
+    assert recorded(job)["env"]["CORES_PER_NODE"] == "384"
+
+
+@pytest.mark.parametrize("cpuinfo", [cpuinfo_with_threads(96, 96), CPUINFO_AVX512],
+                         ids=["one thread per core", "no siblings or cpu cores lines"])
+def test_with_one_thread_per_core_there_is_no_note(cpuinfo, tmp_path, host_tools):
+    job = run(tmp_path, host_tools, itype="c8i.96xlarge", builds=ALL_TARGETS, cpuinfo=cpuinfo,
+              env={"PROCS_PER_NODE": "24"})
+    started(job)
+    assert "hardware threads" not in job.proc.stderr, job.proc.stderr
 
 
 # The PPN of each flexible-cores count below a full node, and the counts.

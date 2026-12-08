@@ -139,10 +139,22 @@ source "${NAMD_ENV}"
 NAMD3="$(command -v namd3 || true)"
 [ -x "${NAMD3}" ] || fail "namd3 not on PATH after sourcing ${NAMD_ENV}"
 command -v mpirun >/dev/null 2>&1 || fail "mpirun not on PATH after sourcing ${NAMD_ENV} (env script should load the OpenMPI module)"
+CPUINFO=/proc/cpuinfo
 # An AVX-512 build would stop with an illegal instruction on a CPU without
 # AVX-512 (hpc6a), so it is refused there, before anything runs.
-if [ "${NAMD_ISA:-}" = avx512 ] && ! grep -qw avx512f /proc/cpuinfo; then
+if [ "${NAMD_ISA:-}" = avx512 ] && ! grep -qw avx512f "${CPUINFO}"; then
   fail "${NAMD_ENV} is an AVX-512 build (NAMD_ISA=avx512), and this node's CPU has no AVX-512: build TARGET_CPU=hpc6a for it, or set NAMD_ENV to that build's env script"
+fi
+# --- One hardware thread per core ----------------------------------------------
+# The launcher takes the CPUs the job has on the node (CORES_PER_NODE) as cores.
+# With simultaneous multithreading on, those CPUs are hardware threads, and
+# CPUINFO gives a socket more of them (siblings) than cores (cpu cores).
+# The job then runs as asked, with a NOTE: the README's layouts are for one
+# thread per core.
+read -r SOCKET_THREADS SOCKET_CORES <<< "$(awk -F: '/^siblings[[:space:]]*:/ && t == "" { t = $2 + 0 }
+  /^cpu cores[[:space:]]*:/ && c == "" { c = $2 + 0 } END { print t + 0, c + 0 }' "${CPUINFO}" 2>/dev/null)"
+if (( ${SOCKET_CORES:-0} > 0 && ${SOCKET_THREADS:-0} > ${SOCKET_CORES:-0} )); then
+  echo "NOTE: ${CPUINFO} shows ${SOCKET_THREADS} hardware threads per socket on ${SOCKET_CORES} cores (simultaneous multithreading): the launcher takes the ${CORES_PER_NODE} CPUs the job has on this node as cores, and the README's layouts are for one thread per core (in ParallelCluster, DisableSimultaneousMultithreading: true)" >&2
 fi
 
 # --- Cores per node on hpc8a.96xlarge and hpc7a.96xlarge --------------------
