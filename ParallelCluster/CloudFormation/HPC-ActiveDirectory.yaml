@@ -906,13 +906,16 @@ Resources:
       DomainCertificateArn: !GetAtt DomainCertificateSetup.DomainCertificateArn
 
   # -----------------------------------------------------------------------------
-  # Managed policy that lets cluster nodes read the domain cert secret.
+  # Managed policy that lets cluster nodes read the domain cert secret, and only that secret.
+  # When ParallelCluster makes the head node's role, it gives it its own permission to read
+  # DirectoryService/PasswordSecretArn (ReadOnlyPasswordSecret), and the compute nodes take SSSD's configuration
+  # from the head node. A head node with an instance role or profile of its own (HeadNode/Iam/InstanceRole or
+  # InstanceProfile) gets no such permission: give that role secretsmanager:GetSecretValue on ReadOnlyPasswordSecret.
   # -----------------------------------------------------------------------------
   DomainCertificateSecretReadPolicy:
     Type: AWS::IAM::ManagedPolicy
     DependsOn:
       - DomainCertificateSecret
-      - ReadOnlyPasswordSecret
     Properties:
       ManagedPolicyName: !Sub
         - "DomainCertificateSecretReadPolicy-${StackIdSuffix}"
@@ -925,7 +928,6 @@ Resources:
               - secretsmanager:GetSecretValue
             Resource:
               - !Ref DomainCertificateSecret
-              - !Ref ReadOnlyPasswordSecret
 
 Outputs:
   VpcId:
