@@ -317,12 +317,14 @@ CONF="${DECK_CONF[${MODEL}]}"
 # fetch_deck <what> <url> <dir>: download a tarball and put its files (not the
 # downloaded archive) into <dir>, which it creates. The decks extract into a
 # subdirectory (apoa1/, f1atpase/, stmv/, dhfr_gpu/ or stmv_sc14/), whose files
-# are flattened into <dir>. A failed download removes <dir> and stops the job.
+# are flattened into <dir>. A failed download, or no temporary directory to
+# download into, removes <dir> and stops the job.
 fetch_deck() {
   local what="$1" url="$2" dir="$3" tmp
   echo "==> fetching ${what} from ${url}"
   mkdir -p "${dir}"
-  tmp="$(mktemp -d)"
+  tmp="$(mktemp -d)" \
+    || { rm -rf "${dir}"; fail "cannot make a temporary directory to download ${what} into (mktemp -d)"; }
   if curl -fsSL --max-time 600 --retry 3 -o "${tmp}/deck.tar.gz" "${url}"; then
     mkdir "${tmp}/deck"
     tar xzf "${tmp}/deck.tar.gz" -C "${tmp}/deck"
@@ -344,7 +346,8 @@ fetch_deck() {
 # namd3), and keeps the result, with the scripts and STMV's parameter file, in
 # ${BASE_DIR}/benchmarks/20STMV/. It builds in a directory of its own and moves
 # it into place only once psfgen has written both files, so a cache that holds
-# 20stmv2fs.namd holds the whole system.
+# 20stmv2fs.namd holds the whole system. The cache's directory gets mode 755, so
+# that the other users of a shared BASE_DIR can run 20STMV from it too.
 build_20stmv() {
   local stmv="${BASE_DIR}/benchmarks/STMV" psfgen build
   psfgen="$(command -v psfgen || true)"
@@ -353,7 +356,8 @@ build_20stmv() {
   [ -s "${stmv}/stmv.psf" ] && [ -s "${stmv}/stmv.pdb" ] && [ -s "${stmv}/par_all27_prot_na.inp" ] \
     || fail "the STMV deck in ${stmv} has no stmv.psf, stmv.pdb or par_all27_prot_na.inp, which 20STMV is built from; delete ${stmv} to fetch it again"
   mkdir -p "${BASE_DIR}/benchmarks"
-  build="$(mktemp -d "${BASE_DIR}/benchmarks/.20STMV-build.XXXXXX")"
+  build="$(mktemp -d "${BASE_DIR}/benchmarks/.20STMV-build.XXXXXX")" \
+    || fail "cannot make a directory to build 20STMV in, under ${BASE_DIR}/benchmarks/ (mktemp -d)"
   fetch_deck "the 20STMV construction scripts" "${STMV20_KIT_URL}" "${build}"
   if [ ! -s "${build}/make_5x2x2stmv.pgn" ] || [ ! -s "${build}/${CONF}" ]; then
     rm -rf "${build}"
@@ -369,6 +373,8 @@ build_20stmv() {
     fail "psfgen did not write 20STMV's 5x2x2stmv.js and 5x2x2stmv.coor (the end of its log is above)"
   fi
   rm -f "${build}/stmv.psf" "${build}/stmv.pdb"
+  # mktemp made the directory for its owner alone (mode 700).
+  chmod u=rwx,go=rx "${build}"
   # Another job may have built it meanwhile: then its system is kept.
   if ! mv -T "${build}" "${CACHE_DIR}" 2>/dev/null; then
     rm -rf "${build}"

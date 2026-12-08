@@ -376,7 +376,8 @@ the launcher fetches the STMV deck (into its own cache, as `MODEL=STMV` does) an
 parameter file, in `${BASE_DIR}/benchmarks/20STMV/`. `psfgen` runs on one core of the job's first node while the
 other nodes wait, so run the first 20STMV job on one node. A build without `psfgen` stops the job before anything
 is fetched. The system is built in a directory of its own and moved into place only once `psfgen` has written both
-files. The run directories link these files instead of copying them.
+files. The directory gets mode 755 before the move, so that other users of a shared `BASE_DIR` can run 20STMV from it
+too. The run directories link these files instead of copying them.
 
 The scripts' config, `20stmv2fs.namd` (NPT, a time step of 2 fs with rigid bonds, a 12 Å cutoff, and PME every
 third step), reads a compressed structure, which only NAMD's memory-optimized build (`./config --with-memopt`)

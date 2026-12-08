@@ -3,13 +3,14 @@
 These tests pin:
 - the settings it refuses before mpirun starts (MODEL, TIMESTEPS, PPN, BASE_DIR);
 - the deck: fetched from the NAMD utilities page (DHFR's from NAMD's benchmark page) into BASE_DIR/benchmarks/<MODEL>/
-  when the cache lacks it, reused with no download when it holds it, and copied into a run directory of its own;
+  when the cache lacks it, reused with no download when it holds it, and copied into a run directory of its own; no
+  temporary directory to download into (mktemp -d) stops the job;
 - 20STMV: on first use, built from STMV with NAMD's construction scripts (stmv_sc14.tar.gz): the STMV deck (cached as
   for MODEL=STMV) and the scripts are fetched, psfgen runs their make_5x2x2stmv.pgn in a build directory of its own,
-  and the result moves into BASE_DIR/benchmarks/20STMV/ once both its files exist; a built system is reused with no
-  download; no psfgen, a psfgen that does not write both files, a cache directory that holds other files, or a config
-  without its plugin I/O alternative stops the job before mpirun; the run directory links the cache's files, and the
-  run config reads the js structure through NAMD's plugin I/O;
+  and the result moves into BASE_DIR/benchmarks/20STMV/, with mode 755, once both its files exist; a built system is
+  reused with no download; no build directory, no psfgen, a psfgen that does not write both files, a cache directory
+  that holds other files, or a config without its plugin I/O alternative stops the job before mpirun; the run
+  directory links the cache's files, and the run config reads the js structure through NAMD's plugin I/O;
 - the run's config: numsteps (and a run line) from TIMESTEPS, by default 1000, and for DHFR's GPU-offload config its
   num_steps_run, with doBenchmark and skipFFTWconfig set to 0; an outputTiming line when the deck has none, and the
   deck's output name without its directory, so NAMD writes its output files in the run directory; and the deck's
@@ -71,6 +72,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tarfile
 from dataclasses import dataclass
@@ -290,6 +292,12 @@ while read -r cmd fmt file _; do
 done < "$1"
 exit 0
 """
+# mktemp, for the tests where it cannot make a directory: an error, as mktemp prints one, and exit 1.
+MKTEMP_FAIL_STUB = r"""#!/bin/bash
+printf '%s\n' "$*" >> "${STATE}/mktemp.log"
+echo "mktemp: failed to create directory via template '${!#}': Permission denied" >&2
+exit 1
+"""
 # The variables the launcher may hand the contribution recorder.
 RECORDER_VARS = ("BENCHMARK_CASE", "DAYS_PER_NS", "NS_PER_DAY", "TIME_TO_SOLUTION", "NUM_INSTANCES", "NUM_CORES",
                  "CORES_PER_NODE", "INSTANCE_TYPE", "RUN_DIR", "SOURCE", "ATOMS_MILLION", "NAMD_VERSION")
@@ -426,15 +434,16 @@ def runnable_copy(work: Path, cpuinfo: str) -> Path:
 def run(work: Path, tools: Path, nodes: int = 1, env: dict[str, str | None] | None = None, imds: str = "ok",
         itype: str = "hpc8a.96xlarge", namd_out: str = "complete", rc: int = 0, cached: dict | None = None,
         decks: dict | None = None, builds: tuple = (HPC8A_BUILD,), cpuinfo: str = CPUINFO_AVX512,
-        psfgen: bool = True, kit: list[str] | None = None, loginctl: bool = True) -> Job:
+        psfgen: bool = True, kit: list[str] | None = None, loginctl: bool = True, mktemp_fails: bool = False) -> Job:
     """Run the script as a job on `nodes` nodes, from `work`/submit, with BASE_DIR `work`/base.
 
     `imds` and `itype` set the stub instance metadata, `namd_out` and `rc` the stub mpirun's output and exit status.
     `cached` puts decks in the cache ({MODEL: config lines or None for the default}), `decks` changes the tarballs the
     stub curl serves ({MODEL: config lines}). `builds` are the synthetic builds ((dirname, exports), ...), `cpuinfo`
     the node's /proc/cpuinfo, `psfgen` whether the builds hold psfgen, `kit` the lines of the 20STMV scripts'
-    config, and `loginctl` whether the stub loginctl is on the PATH (STUB_LOGIND sets its answers). DYNAMODB_RECORDER
-    is the stub recorder. `env` adds variables to the job's environment, or unsets them (None)."""
+    config, and `loginctl` whether the stub loginctl is on the PATH (STUB_LOGIND sets its answers). With `mktemp_fails`
+    a stub mktemp on the PATH makes no directory. DYNAMODB_RECORDER is the stub recorder. `env` adds variables to the
+    job's environment, or unsets them (None)."""
     stubs, state, submit, base, served, tmp = (work / d for d in ("stubs", "state", "submit", "base", "decks", "tmp"))
     for d in (stubs, state, submit, base, served, tmp):
         d.mkdir(parents=True, exist_ok=True)
@@ -442,6 +451,8 @@ def run(work: Path, tools: Path, nodes: int = 1, env: dict[str, str | None] | No
                     "lscpu": LSCPU_STUB, "mpirun": MPIRUN_STUB, "recorder-stub": RECORDER_STUB}
     if loginctl:
         stub_scripts["loginctl"] = LOGINCTL_STUB
+    if mktemp_fails:
+        stub_scripts["mktemp"] = MKTEMP_FAIL_STUB
     for name, text in stub_scripts.items():
         (stubs / name).write_text(text)
         (stubs / name).chmod(0o755)
@@ -764,6 +775,14 @@ def test_a_cached_deck_is_reused_with_no_download(tmp_path, host_tools):
     assert deck_downloads(job) == []
     (run_dir,) = job.run_dirs()
     assert (run_dir / "apoa1.psf").read_text() == "synthetic cached psf\n"
+
+
+def test_no_temporary_directory_to_download_a_deck_into_stops_the_job(tmp_path, host_tools):
+    """mktemp -d makes no directory: nothing is downloaded, and the deck's cache directory is removed."""
+    job = run(tmp_path, host_tools, mktemp_fails=True)
+    assert_refused(job, "ERROR: cannot make a temporary directory to download ApoA1 deck into (mktemp -d)")
+    assert deck_downloads(job) == []
+    assert not (job.base / "benchmarks" / "ApoA1").exists()
 
 
 def test_the_run_directory_names_the_job_model_cluster_nodes_type_and_pes(tmp_path, host_tools):
@@ -1672,3 +1691,21 @@ def test_a_20stmv_config_without_its_plugin_alternative_stops_the_job_before_mpi
     assert job.proc.returncode == 1 and job.calls == []
     assert any(line.startswith("ERROR: 20stmv2fs.namd does not have the lines this launcher expects (its usePluginIO "
                                "and js structure lines, commented out): see ") for line in job.err), job.err
+
+
+def test_no_directory_to_build_20stmv_in_stops_the_job_before_anything_is_fetched(tmp_path, host_tools):
+    """With the STMV deck cached, the build directory is the job's first mktemp: when it makes none, the job stops
+    before the construction scripts are fetched, and leaves no 20STMV cache."""
+    job = run(tmp_path, host_tools, env={"MODEL": "20STMV"}, cached={"STMV": None}, mktemp_fails=True)
+    assert_not_built(job)
+    assert "ERROR: cannot make a directory to build 20STMV in, under " \
+           f"{job.base / 'benchmarks'}/ (mktemp -d)" in job.err, job.err
+    assert deck_downloads(job) == [] and psfgen_calls(job) == []
+
+
+def test_the_built_20stmv_cache_is_open_to_the_other_users_of_base_dir(tmp_path, host_tools):
+    """mktemp makes the build directory for its owner alone: the cache it becomes has mode 755."""
+    job = run(tmp_path, host_tools, env={"MODEL": "20STMV"})
+    started(job)
+    cache = job.base / "benchmarks" / "20STMV"
+    assert stat.S_IMODE(cache.stat().st_mode) == 0o755, oct(cache.stat().st_mode)
