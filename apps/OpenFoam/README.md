@@ -88,7 +88,7 @@ Install locations (named after the detected target):
 - `/fsx/openfoam/aarch64-graviton3/v2512` with env script `aarch64-graviton3/openfoam-v2512-env.sh`
 - `/fsx/openfoam/aarch64-graviton4/v2512` with env script `aarch64-graviton4/openfoam-v2512-env.sh`
 
-To override auto-detection (e.g. cross-build or run on an instance whose CPU part isn't recognised), set `TARGET=graviton3` or `TARGET=graviton4` via `--export=ALL,TARGET=...`.
+To override auto-detection (e.g. cross-build or run on an instance whose CPU part isn't recognised), set `TARGET=graviton3` or `TARGET=graviton4` in the job's environment (`TARGET=graviton4 sbatch ...`).
 
 ### Graviton results
 
@@ -113,9 +113,8 @@ Without `--nodes`, the two scripts run on 8 nodes of their default instance type
 Both scripts run one MPI rank per core, 192 per node, on the `hpc8a` partition by default: a full `hpc8a.96xlarge`. `hpc7a.96xlarge`, `m8a.48xlarge` and `c8i.96xlarge` also have 192 cores, and run with the same defaults on their own partition (`-p`). On `hpc6a.48xlarge` (96 cores), run the AVX2 build (Option 3) at 96 ranks per node, with a time limit for the node count (`--time`):
 
 ```bash
-sbatch -p hpc6a --nodes=N --ntasks-per-node=96 --time=HH:MM:SS \
-  --export=ALL,OPENFOAM_ENV=/fsx/openfoam/x86_64-avx2/openfoam-v2512-env.sh \
-  x86/openfoam-benchmark-openmpi.sbatch
+OPENFOAM_ENV=/fsx/openfoam/x86_64-avx2/openfoam-v2512-env.sh \
+  sbatch -p hpc6a --nodes=N --ntasks-per-node=96 --time=HH:MM:SS x86/openfoam-benchmark-openmpi.sbatch
 ```
 
 They run the case and mesh in `CASE_SRC`, the 236M mesh by default; the Arm launcher below selects the mesh with `MESH_SIZE`. Every benchmark script records the mesh it ran by the cell count OpenFOAM writes in the header of `constant/polyMesh/owner`, in millions (`occDrivAer-236M` for the 236M mesh), and the number of iterations (`endTime`); a mesh whose header gives no cell count, or fewer than half a million cells, is not recorded, and a NOTE says which.
@@ -128,14 +127,12 @@ The mesh size is selectable via `MESH_SIZE` (65, 110, or 236 — millions of cel
 
 ```bash
 # Graviton3E (hpc7g, 64 cores/node) — 65M coarse mesh
-sbatch -p hpc7g -N 4 --ntasks-per-node=64 \
-  --export=ALL,OPENFOAM_ENV=/fsx/openfoam/aarch64-graviton3/openfoam-v2512-env.sh \
-  Arm/openfoam-benchmark.sbatch
+OPENFOAM_ENV=/fsx/openfoam/aarch64-graviton3/openfoam-v2512-env.sh \
+  sbatch -p hpc7g -N 4 --ntasks-per-node=64 Arm/openfoam-benchmark.sbatch
 
 # Graviton4 (m8g, 192 cores/node) — 236M fine mesh
-sbatch -p m8g -N 4 --ntasks-per-node=192 \
-  --export=ALL,OPENFOAM_ENV=/fsx/openfoam/aarch64-graviton4/openfoam-v2512-env.sh,MESH_SIZE=236 \
-  Arm/openfoam-benchmark.sbatch
+OPENFOAM_ENV=/fsx/openfoam/aarch64-graviton4/openfoam-v2512-env.sh MESH_SIZE=236 \
+  sbatch -p m8g -N 4 --ntasks-per-node=192 Arm/openfoam-benchmark.sbatch
 ```
 
 > **Memory note:** The serial `decomposePar` of the 236M mesh needs more than the 128 GiB of one `hpc7g.16xlarge` — use `MESH_SIZE=65` (or `110`) on Graviton3E. On the 65M mesh, `simpleFoam` with 64 ranks also needs more memory than one 128 GiB node has (64 ranks × ~1M cells plus the GAMG multigrid coefficients), so run Graviton3E on **2 or more nodes**. Graviton4 (`m8g.48xlarge`, 768 GiB; `r8g.48xlarge`, 1,536 GiB) handles all three mesh sizes at any node count.
@@ -160,12 +157,16 @@ All benchmark scripts:
 | `DECOMP_CACHE` | unset | Directory (absolute path) to save each case and layout's decomposition in and reuse it from: see [Reusing a decomposition](#reusing-a-decomposition) |
 | `TARGET` | `auto` (Arm build only) | Force compile target: `graviton3` or `graviton4` |
 
+### Passing settings
+
+Pass the settings above in the job's environment, as the examples do (`END_TIME=4000 sbatch ...`): sbatch passes its environment to the job. With an `--export` list instead (`sbatch --export=ALL,END_TIME=4000 ...`, or any other value but `ALL` or `NIL`, `NONE` included), Slurm loads your login environment on the job's first node with `su - <user>`, which opens and closes a systemd-logind session there. On nodes where systemd-logind removes a user's IPC objects once the user's last session has ended (`RemoveIPC=yes`, its default), your files in `/dev/shm` on that node are removed about 10 seconds later ([logind.conf](https://www.freedesktop.org/software/systemd/man/latest/logind.conf.html), `RemoveIPC=` and `UserStopDelaySec=`), including the shared memory that MPI creates for the ranks on the node. So before the decomposition, the benchmark scripts wait while systemd-logind closes such a session (`loginctl show-user <uid> -p State` reads `closing`), at most 30 seconds, and print how long they waited; with no such session they do not wait. The first MPI program they start, `renumberMesh`, runs after the decomposition, and the wait is in none of the times they report.
+
 ### Reusing a decomposition
 
 `decomposePar` is serial, takes longer the more subdomains it writes (see [Key Metrics](#key-metrics)), and runs while the job holds all its nodes. To run it once per layout, set `DECOMP_CACHE` to a directory on the shared file system:
 
 ```bash
-sbatch --nodes=8 --export=ALL,DECOMP_CACHE=/fsx/openfoam/decomposed x86/openfoam-benchmark-openmpi.sbatch
+DECOMP_CACHE=/fsx/openfoam/decomposed sbatch --nodes=8 x86/openfoam-benchmark-openmpi.sbatch
 ```
 
 - A run that finds no saved decomposition of its case and layout runs `decomposePar` as before, then saves its `processor*` directories to `$DECOMP_CACHE/<case directory name>/<nodes>x<ranks per node>/`, before `renumberMesh` changes them. The decomposition time that run reports is `decomposePar`'s alone; its `Total` also includes the copy into `DECOMP_CACHE`, which no phase reports.
@@ -177,7 +178,7 @@ sbatch --nodes=8 --export=ALL,DECOMP_CACHE=/fsx/openfoam/decomposed x86/openfoam
 
 ### Iterations
 
-The case's `controlDict` runs 4,000 SIMPLE iterations (`endTime 4000`). The benchmark scripts set `endTime` to `END_TIME`, 200 by default, which every result on this page ran, so a run compares with them as it is. To run the case as it ships, set `END_TIME=4000` (`--export=ALL,END_TIME=4000`) and give the job a time limit to match (`--time`). The scripts refuse an `END_TIME` that is not a whole number of iterations, 1 or more, before they create the run directory.
+The case's `controlDict` runs 4,000 SIMPLE iterations (`endTime 4000`). The benchmark scripts set `endTime` to `END_TIME`, 200 by default, which every result on this page ran, so a run compares with them as it is. To run the case as it ships, set `END_TIME=4000` in the job's environment (`END_TIME=4000 sbatch ...`) and give the job a time limit to match (`--time`). The scripts refuse an `END_TIME` that is not a whole number of iterations, 1 or more, before they create the run directory.
 
 ## Performance
 
