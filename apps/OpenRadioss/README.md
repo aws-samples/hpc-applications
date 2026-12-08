@@ -184,7 +184,7 @@ Key takeaways:
 - A single hpc8a node delivers **1.44×** the performance of a single hpc7a node
 - At 4 nodes — the scaling sweet spot on both families — hpc8a reaches **4.14×** vs **3.00×** for hpc7a (relative to 1N hpc7a)
 - hpc8a maintains a consistent **38–44 %** advantage over hpc7a at every node count
-- The chart stops at 4 nodes. From 4N to 8N (1536 ranks), hpc7a ran 1.25× as fast (3 runs at each node count) and hpc8a 1.31× as fast (3 runs at each, the medians), 63 % and 65 % of linear scaling, while "Contact sorting" grew from 18–21 % to 26–30 % of the CPU time (the CPU time summary at the end of `engine.log`). On hpc7a, the parallel efficiency against 1N falls from 75 % at 4N to 47 % at 8N.
+- The chart stops at 4 nodes. From 4N to 8N (1536 ranks), hpc7a ran 1.26× as fast (3 runs at each node count, the medians) and hpc8a 1.31× as fast (3 runs at each, the medians), 63 % and 65 % of linear scaling, while "Contact sorting" grew from 18–21 % to 26–30 % of the CPU time (the CPU time summary at the end of `engine.log`). On hpc7a, the parallel efficiency against 1N falls from 75 % at 4N to 47 % at 8N.
 
 ### Arm — Graviton3E (c7gn) vs Graviton4 (m8g)
 
