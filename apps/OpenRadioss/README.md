@@ -190,7 +190,7 @@ Key takeaways:
 
 ### Arm — Graviton3E (c7gn) vs Graviton4 (m8g)
 
-The Graviton3E runs used `c7gn.16xlarge`, which EC2 lists with the same 64 cores, clock, memory and EFA network bandwidth as `hpc7g.16xlarge`. Both Arm builds use OpenMPI 5.0.9 (required for Graviton4 at 192 rpn) and CPU-tuned flags (`-mcpu=neoverse-v1` on c7gn, `-mcpu=neoverse-v2` on m8g). c7gn runs 64 ranks/node; m8g runs 192 ranks/node. Performance is normalised to a single `c7gn.16xlarge` node — higher is better.
+The Graviton3E runs used `c7gn.16xlarge`, which EC2 lists with the same 64 cores, clock, memory and EFA network bandwidth as `hpc7g.16xlarge`. The c7gn runs used the OpenMPI 4.1.7 build and the m8g runs the OpenMPI 5.0.9 build (required for Graviton4 at 192 rpn), each with CPU-tuned flags (`-mcpu=neoverse-v1` on c7gn, `-mcpu=neoverse-v2` on m8g). c7gn runs 64 ranks/node; m8g runs 192 ranks/node. Performance is normalised to a single `c7gn.16xlarge` node — higher is better.
 
 ![OpenRadioss Taurus 10M Graviton3E vs Graviton4](https://github.com/aws-samples/hpc-applications/blob/main/Doc/img/OpenRadioss/OpenRadioss-Taurus10M-Graviton3VsGraviton4.png?raw=true)
 

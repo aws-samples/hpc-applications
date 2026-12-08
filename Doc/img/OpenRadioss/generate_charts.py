@@ -30,7 +30,8 @@ import numpy as np
 # All runs: 3 replicas each (8N m8g: 1), mean reported. CV = coefficient of
 # variation.
 # x86: GCC 11.5 + OpenMPI 4.1.7 + EFA, -march=x86-64-v4 -mtune=znver4
-# Arm: GCC 11.5 + OpenMPI 5.0.9 + EFA, -mcpu=neoverse-v{1,2} -mtune=...
+# Arm: GCC 11.5 + OpenMPI 4.1.7 (c7gn) or 5.0.9 (m8g) + EFA,
+#      -mcpu=neoverse-v{1,2} -mtune=...
 # Pure MPI: 1 OpenMP thread per rank, 192 cores/node (64 on c7gn)
 
 # x86 —————————————————————————————————————————————————————————————————————
@@ -106,9 +107,9 @@ fig, ax = plt.subplots(figsize=(9, 6))
 x_pos = np.arange(len(nodes_arm))
 
 b_g3 = ax.bar(x_pos - BAR_W/2, su_c7gn, BAR_W, color=C7GN_COLOR,
-              edgecolor='black', label='c7gn (Graviton3E, 64 c/n)')
+              edgecolor='black', label='c7gn (Graviton3E, 64 c/n, OpenMPI 4)')
 ax.bar(x_pos + BAR_W/2, su_m8g, BAR_W, color=M8G_COLOR,
-       edgecolor='black', label='m8g (Graviton4, 192 c/n)')
+       edgecolor='black', label='m8g (Graviton4, 192 c/n, OpenMPI 5)')
 
 # Hatched first bar to mark it's estimated
 b_g3[0].set_hatch('///')
@@ -142,7 +143,7 @@ ax.text(3 + BAR_W/2, -0.07, "(1 replica)",
         transform=ax.get_xaxis_transform())
 
 fig.suptitle("OpenRadioss — Graviton3E (c7gn) vs Graviton4 (m8g)   "
-             "[GCC + OpenMPI 5 + EFA]",
+             "[GCC + OpenMPI + EFA]",
              fontsize=13, fontweight='bold', y=1.00)
 plt.tight_layout()
 plt.savefig("OpenRadioss-Taurus10M-Graviton3VsGraviton4.png",
