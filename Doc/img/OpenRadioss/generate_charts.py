@@ -35,8 +35,9 @@ import numpy as np
 
 # x86 —————————————————————————————————————————————————————————————————————
 # 8N data collected but not plotted (see README): from 4N to 8N, hpc7a ran
-# 1.25x as fast (3 runs each) and hpc8a 1.30x (one run each), 63% and 65% of
-# linear scaling, so the chart caps at 4N to focus on the useful scaling range.
+# 1.25x as fast (3 runs each) and hpc8a 1.31x (3 runs each, the medians), 63%
+# and 65% of linear scaling, so the chart caps at 4N to focus on the useful
+# scaling range.
 nodes_x86 = np.array([1, 2, 4])
 # Speedup against 1 node hpc7a (= 1.00).
 su_hpc8a = np.array([1.442291, 2.444642, 4.140721])  # AMD Zen5, AVX-512
