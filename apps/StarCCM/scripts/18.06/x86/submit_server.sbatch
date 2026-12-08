@@ -45,7 +45,11 @@ export I_MPI_MULTIRAIL=1
 export FI_EFA_FORK_SAFE=1
 
 SIM_BASENAME=$(basename ${SIM_FILE})
-LICENSEOPTS="-power -podkey ${PODKEY} -licpath 1999@flex.cd-adapco.com"
+# PoD key: -l, else $PODLIC. STAR-CCM+ gets it in LM_PROJECT, the variable its launcher sets from
+# -podkey, so the key is not on STAR-CCM+'s command line, which STAR-CCM+ writes into its log (and
+# -benchmark into its XML and HTML reports).
+[ -n "${PODKEY}" ] && export LM_PROJECT="${PODKEY}"
+LICENSEOPTS="-power -licpath 1999@flex.cd-adapco.com"
 
 echo "STAR-CCM+ ${APP_VERSION} — x86 server mode"
 echo "Nodes: ${SLURM_JOB_NUM_NODES}, Sim: ${SIM_BASENAME}"

@@ -102,7 +102,11 @@ for host in $(scontrol show hostname ${SLURM_NODELIST}); do
 done
 
 # --- License ---
-LICENSEOPTS="-power -podkey ${PODKEY} -licpath 1999@flex.cd-adapco.com"
+# PoD key: -l, else $PODLIC. STAR-CCM+ gets it in LM_PROJECT, the variable its launcher sets from
+# -podkey, so the key is not on STAR-CCM+'s command line, which STAR-CCM+ writes into its log (and
+# -benchmark into its XML and HTML reports).
+[ -n "${PODKEY}" ] && export LM_PROJECT="${PODKEY}"
+LICENSEOPTS="-power -licpath 1999@flex.cd-adapco.com"
 # Note: when -gpgpu is active, STAR-CCM+ ignores -power (you'll see a
 # warning). PoD licensing still works — compute nodes need internet access
 # to reach the license server.

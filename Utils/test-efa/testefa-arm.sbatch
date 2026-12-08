@@ -16,7 +16,10 @@ export OMPI_MCA_mtl_ofi_verbose=100
 ## EFA / MPI SETTINGS ##
 ########################
 
-env > env.txt
+# The run's MPI, libfabric, EFA and Slurm settings, to compare runs: only these, since the job's environment
+# is the submitting shell's, which can hold credentials (SLURM_JWT is a credential too).
+env | grep -E '^((FI|I_MPI|INTELMPI|MPI|OMPI|PMIX|UCX|SLURM|SLURMD)_[A-Za-z0-9_]*|PATH|LD_LIBRARY_PATH|LOADEDMODULES)=' \
+    | grep -v '^SLURM_JWT=' > env.txt
 
 echo "recv_bytes before the mpi job:"
 cat /sys/class/infiniband/*/ports/1/hw_counters/recv_bytes
