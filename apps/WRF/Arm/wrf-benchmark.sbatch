@@ -9,14 +9,12 @@
 #
 # Examples:
 #   # Graviton3E, CONUS 12km (default), OpenMPI 4
-#   sbatch -p hpc7g -N 4 --ntasks-per-node=64 \
-#       --export=ALL,WRF_ENV=/fsx/wrf/aarch64-graviton3/wrf-4.6.1-env.sh \
-#       wrf-benchmark.sbatch
+#   WRF_ENV=/fsx/wrf/aarch64-graviton3/wrf-4.6.1-env.sh \
+#       sbatch -p hpc7g -N 4 --ntasks-per-node=64 wrf-benchmark.sbatch
 #
 #   # Graviton4, CONUS 2.5km, OpenMPI 5
-#   sbatch -p m8g -N 4 --ntasks-per-node=192 \
-#       --export=ALL,WRF_ENV=/fsx/wrf/aarch64-graviton4-ompi5/wrf-4.6.1-ompi5-env.sh,BENCHMARK=2.5km \
-#       wrf-benchmark.sbatch
+#   WRF_ENV=/fsx/wrf/aarch64-graviton4-ompi5/wrf-4.6.1-ompi5-env.sh BENCHMARK=2.5km \
+#       sbatch -p m8g -N 4 --ntasks-per-node=192 wrf-benchmark.sbatch
 
 #SBATCH --job-name=wrf-arm
 #SBATCH -p hpc7g
@@ -157,6 +155,24 @@ ulimit -s unlimited
 
 get_timestamp() { date +%s.%N; }
 elapsed_seconds() { echo "$2 $1" | awk '{printf "%.2f", $1 - $2}'; }
+
+# Wait while systemd-logind closes this user's session, before WRF starts:
+# lib/wrf-logind-wait.sh, whose header says why. Point WRF_LOGIND_WAIT_LIB at
+# it if it isn't found automatically.
+_wait_lib="${WRF_LOGIND_WAIT_LIB:-}"
+for _c in "${_wait_lib}" \
+          "${SLURM_SUBMIT_DIR:-.}/../lib/wrf-logind-wait.sh" \
+          "${SLURM_SUBMIT_DIR:-.}/lib/wrf-logind-wait.sh" \
+          "${SLURM_SUBMIT_DIR:-.}/apps/WRF/lib/wrf-logind-wait.sh"; do
+    if [ -n "${_c}" ] && [ -r "${_c}" ]; then _wait_lib="${_c}"; break; fi
+done
+# shellcheck source=../lib/wrf-logind-wait.sh
+if [ -n "${_wait_lib}" ] && [ -r "${_wait_lib}" ] && . "${_wait_lib}" \
+        && declare -F wrf_wait_logind > /dev/null; then
+    wrf_wait_logind
+else
+    echo "NOTE: lib/wrf-logind-wait.sh not found, so no wait while systemd-logind closes this user's session; set WRF_LOGIND_WAIT_LIB=/path/to/apps/WRF/lib/wrf-logind-wait.sh." >&2
+fi
 
 # ---------------------------------------------------------------------------
 # Run WRF

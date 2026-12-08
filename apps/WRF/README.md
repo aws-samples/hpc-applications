@@ -82,12 +82,10 @@ Both variants coexist in separate install paths so an OpenMPI 4 build is not dis
 
 ```bash
 # Graviton3E (hpc7g.16xlarge, 64 cores) — OpenMPI 5 recommended
-sbatch -p hpc7g --ntasks-per-node=64 \
-  --export=ALL,OMPI_VERSION=5 Arm/build_wrf_arm.sbatch
+OMPI_VERSION=5 sbatch -p hpc7g --ntasks-per-node=64 Arm/build_wrf_arm.sbatch
 
 # Graviton4 (m8g.48xlarge, 192 cores) — OpenMPI 5 required for 192 rpn
-sbatch -p m8g --ntasks-per-node=192 \
-  --export=ALL,OMPI_VERSION=5 Arm/build_wrf_arm.sbatch
+OMPI_VERSION=5 sbatch -p m8g --ntasks-per-node=192 Arm/build_wrf_arm.sbatch
 ```
 
 Install locations (named after the detected target and OpenMPI generation):
@@ -143,14 +141,12 @@ A single launcher works for both Graviton generations and both mesh resolutions.
 
 ```bash
 # Graviton3E — CONUS 12km (default)
-sbatch -p hpc7g -N 4 --ntasks-per-node=64 \
-  --export=ALL,WRF_ENV=/fsx/wrf/aarch64-graviton3-ompi5/wrf-4.6.1-ompi5-env.sh \
-  Arm/wrf-benchmark.sbatch
+WRF_ENV=/fsx/wrf/aarch64-graviton3-ompi5/wrf-4.6.1-ompi5-env.sh \
+  sbatch -p hpc7g -N 4 --ntasks-per-node=64 Arm/wrf-benchmark.sbatch
 
 # Graviton4 — CONUS 2.5km
-sbatch -p m8g -N 4 --ntasks-per-node=192 \
-  --export=ALL,WRF_ENV=/fsx/wrf/aarch64-graviton4-ompi5/wrf-4.6.1-ompi5-env.sh,BENCHMARK=2.5km \
-  Arm/wrf-benchmark.sbatch
+WRF_ENV=/fsx/wrf/aarch64-graviton4-ompi5/wrf-4.6.1-ompi5-env.sh BENCHMARK=2.5km \
+  sbatch -p m8g -N 4 --ntasks-per-node=192 Arm/wrf-benchmark.sbatch
 ```
 
 The launcher:
@@ -167,6 +163,7 @@ All benchmark scripts (x86 and Arm):
 - Use EFA for inter-node communication
 - Create a unique run directory under `/fsx/wrf/Run/`
 - Drop page caches and enable transparent huge pages
+- Wait, right before WRF starts, while systemd-logind closes a login session that an `--export` list opened ([`lib/wrf-logind-wait.sh`](lib/wrf-logind-wait.sh); see [Passing settings](#passing-settings))
 - Give the recorder what makes runs comparable, read from the run directory ([`lib/wrf-run-info.sh`](lib/wrf-run-info.sh)): the grid size (domain 1's `e_we × e_sn × e_vert`, in millions), the simulated minutes and the history output's `io_form` from `namelist.input`, and the number of time steps from `rsl.error.0000`; a value they do not give is left out
 - Report the total WRF time (the wall time of `mpirun`) and the average, median and steady time per timestep (from `rsl.error.0000`; see [Key Metrics](#key-metrics))
 - Record the run (see [Contribute your results](#contribute-your-results)) only when `rsl.error.0000` says `SUCCESS COMPLETE WRF` and every history and restart file WRF wrote is in the run directory and not empty ([`lib/wrf-run-check.sh`](lib/wrf-run-check.sh)); otherwise they print a NOTE that says why, and the job's exit status is unchanged
@@ -189,8 +186,13 @@ The run check assumes WRF's default output file names (`history_outname`, `rst_o
 | `WRF_RUN_INFO_LIB` | found from the submit directory | Path to `lib/wrf-run-info.sh` (the grid size and run length the record carries), found as `WRF_STEP_TIMING_LIB` is |
 | `WRF_STEP_TIMING_LIB` | found from the submit directory | Path to `lib/wrf-step-timing.sh` (median and steady step), for a job submitted from outside `x86/`, `Arm/`, `apps/WRF` and the repository root |
 | `WRF_RUN_CHECK_LIB` | found from the submit directory | Path to `lib/wrf-run-check.sh` (the check before a run is recorded), found the same way |
+| `WRF_LOGIND_WAIT_LIB` | found from the submit directory | Path to `lib/wrf-logind-wait.sh` (the wait before WRF starts: see [Passing settings](#passing-settings)), found the same way |
 | `DYNAMODB_RECORDER` | found from the submit directory | Path to `dynamodb/record-benchmark.sh`, found the same way (see [Contribute your results](#contribute-your-results)) |
 | `SOURCE` | `Community` | Your organisation's tag on the runs you record |
+
+### Passing settings
+
+Pass the settings above in the job's environment, as the examples do (`BENCHMARK=2.5km sbatch ...`): sbatch passes its environment to the job. With an `--export` list instead (`sbatch --export=ALL,BENCHMARK=2.5km ...`, or any other value but `ALL` or `NIL`, `NONE` included), Slurm loads your login environment on the job's first node with `su - <user>`, which opens and closes a systemd-logind session there. On nodes where systemd-logind removes a user's IPC objects once the user's last session has ended (`RemoveIPC=yes`, its default), your files in `/dev/shm` on that node are removed about 10 seconds later ([logind.conf](https://www.freedesktop.org/software/systemd/man/latest/logind.conf.html), `RemoveIPC=` and `UserStopDelaySec=`), including the shared memory that MPI creates for the ranks on the node. So before WRF starts, the benchmark scripts wait while systemd-logind closes such a session (`loginctl show-user <uid> -p State` reads `closing`), at most 30 seconds, and print how long they waited; with no such session they do not wait. They find the wait in [`lib/wrf-logind-wait.sh`](lib/wrf-logind-wait.sh) as they find the other libraries; without it they print a NOTE that says how to point at it (`WRF_LOGIND_WAIT_LIB`, see [Overrides](#overrides)) and run without the wait.
 
 ### Output format
 
@@ -398,6 +400,7 @@ The 5-minute runs were launched a few at a time: 21 of the 22 overlapped 1 to 4 
 | `lib/wrf-run-info.sh` | What every benchmark script records about the run besides its times: the grid size, the simulated minutes, the number of time steps and the history output's `io_form` |
 | `lib/wrf-step-timing.sh` | Median and steady time per timestep from `rsl.error.0000`, used by every benchmark script |
 | `lib/wrf-run-check.sh` | The check every benchmark script runs before it records a run: `SUCCESS COMPLETE WRF`, and the history and restart files in place |
+| `lib/wrf-logind-wait.sh` | The wait every benchmark script runs right before WRF starts, while systemd-logind closes a login session of the job's user (see [Passing settings](#passing-settings)) |
 | `tests/run-tests.sh` | The helpers' tests and the benchmark scripts' end-to-end tests (see [`tests/README.md`](tests/README.md)) |
 
 ## Contribute your results
