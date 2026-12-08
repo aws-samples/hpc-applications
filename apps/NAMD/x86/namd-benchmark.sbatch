@@ -553,9 +553,11 @@ echo "NAMDRESULT model=${MODEL} nodes=${NODES} ppn=${PPN} instance=${INSTANCE_TY
 # ns/day), NAMD's WallClock time, the nodes and the cores the run used
 # (PROCS_PER_NODE x (PPN + 1) per node, at most the node's cores), and what
 # makes runs comparable, under the names the dataset gives them: the processes
-# per node (procs_per_node), the worker threads per process (pes_per_proc), and
+# per node (procs_per_node), the worker threads per process (pes_per_proc),
 # whether NAMD's AVX-512 tile-list kernels ran (avx512_tiles: on when namd.out
-# says they are ENABLED). A recorder problem never changes the job's exit
+# says they are ENABLED), and the build's target and instruction set (target_cpu
+# and isa: NAMD_TARGET_CPU and NAMD_ISA, which the env script of a build made by
+# build_namd_x86.sbatch sets). A recorder problem never changes the job's exit
 # status: a NOTE says so. Point DYNAMODB_RECORDER at the recorder if it is not
 # found from the submit directory, and set SOURCE=<YourOrg> to tag your
 # contributions. See apps/NAMD/dynamodb/README.md and apps/BENCHMARK-RECORDERS.md.
@@ -563,6 +565,10 @@ REC_CORES=$(( P * (PPN + 1) ))
 if (( REC_CORES > CORES_PER_NODE )); then REC_CORES="${CORES_PER_NODE}"; fi
 TILES=off
 if grep -q 'AVX-512 TILES OPTIMIZATIONS: ENABLED' namd.out; then TILES=on; fi
+# An env script that sets neither NAMD_TARGET_CPU nor NAMD_ISA adds neither.
+BUILD_CHARS=()
+[ -z "${NAMD_TARGET_CPU:-}" ] || BUILD_CHARS+=( --char "target_cpu=${NAMD_TARGET_CPU}" )
+[ -z "${NAMD_ISA:-}" ] || BUILD_CHARS+=( --char "isa=${NAMD_ISA}" )
 RECORDER="${DYNAMODB_RECORDER:-}"
 for cand in "${RECORDER}" \
             "${SLURM_SUBMIT_DIR:-.}/../dynamodb/record-benchmark.sh" \
@@ -573,7 +579,7 @@ done
 if [ -n "${RECORDER}" ] && [ -x "${RECORDER}" ]; then
   BENCHMARK_CASE="${MODEL}" DAYS_PER_NS="${DAYS_PER_NS}" TIME_TO_SOLUTION="${WALLCLOCK}" \
   NUM_INSTANCES="${NODES}" NUM_CORES="$(( NODES * REC_CORES ))" CORES_PER_NODE="${REC_CORES}" \
-  INSTANCE_TYPE="${INSTANCE_TYPE}" RUN_DIR="${WORK}" "${RECORDER}" \
+  INSTANCE_TYPE="${INSTANCE_TYPE}" RUN_DIR="${WORK}" "${RECORDER}" ${BUILD_CHARS[@]+"${BUILD_CHARS[@]}"} \
       --metric "procs_per_node=${P}" --metric "pes_per_proc=${PPN}" --char "avx512_tiles=${TILES}" \
     || echo "NOTE: benchmark recorder failed (non-fatal); the solve was unaffected." >&2
 else

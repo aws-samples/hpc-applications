@@ -30,7 +30,8 @@ These tests pin:
   and a NOTE that the run is not recorded;
 - the contribution recorder: called once after a complete run, from its run directory, with the case, days/ns,
   NAMD's WallClock time, the nodes, the cores the run used (PROCS_PER_NODE x (PPN + 1) per node, at most the node's)
-  and the instance type, and --metric procs_per_node, --metric pes_per_proc and --char avx512_tiles; found from the
+  and the instance type, and --metric procs_per_node, --metric pes_per_proc and --char avx512_tiles, and the build's
+  --char target_cpu and --char isa when its env script sets NAMD_TARGET_CPU and NAMD_ISA; found from the
   submit directory when DYNAMODB_RECORDER is unset; never called after a failed or incomplete run; a failing or
   missing recorder leaves the job's exit status 0, with a NOTE; and the repository's recorder, in --dry-run, records
   the run with each attribute once, DHFR's with the steps its run command ran;
@@ -1471,13 +1472,14 @@ def recorded(job: Job) -> dict:
 
 def test_a_complete_run_is_recorded_from_its_run_directory(tmp_path, host_tools):
     """The recorder runs in the run directory, with the case, days/ns (it computes ns/day itself), NAMD's WallClock
-    time, the nodes, the cores the run used and the instance type, and the layout and kernels as a metric and a char."""
+    time, the nodes, the cores the run used and the instance type, the build's target and instruction set as chars,
+    and the layout and kernels as metrics and a char."""
     job = run(tmp_path, host_tools)
     call = recorded(job)
     (run_dir,) = job.run_dirs()
     assert call["cwd"] == str(run_dir)
-    assert call["args"] == ["--metric", "procs_per_node=1", "--metric", "pes_per_proc=191", "--char",
-                            "avx512_tiles=off"]
+    assert call["args"] == ["--char", "target_cpu=hpc8a", "--char", "isa=avx512", "--metric", "procs_per_node=1",
+                            "--metric", "pes_per_proc=191", "--char", "avx512_tiles=off"]
     env = call["env"]
     assert {k: env.get(k) for k in ("BENCHMARK_CASE", "DAYS_PER_NS", "TIME_TO_SOLUTION", "NUM_INSTANCES",
                                     "NUM_CORES", "CORES_PER_NODE", "INSTANCE_TYPE", "RUN_DIR")} == {
@@ -1505,7 +1507,8 @@ def test_the_record_counts_the_cores_the_run_used(nodes, itype, cores, env, proc
     assert call["env"]["NUM_INSTANCES"] == str(nodes)
     assert call["env"]["CORES_PER_NODE"] == str(per_node)
     assert call["env"]["NUM_CORES"] == str(nodes * per_node)
-    assert call["args"][:4] == ["--metric", f"procs_per_node={procs}", "--metric", f"pes_per_proc={pes}"]
+    i = call["args"].index("--metric")
+    assert call["args"][i:i + 4] == ["--metric", f"procs_per_node={procs}", "--metric", f"pes_per_proc={pes}"]
 
 
 @pytest.mark.parametrize("tiles, value", [("ENABLED", "on"), ("DISABLED", "off"), (None, "off")],
@@ -1513,6 +1516,24 @@ def test_the_record_counts_the_cores_the_run_used(nodes, itype, cores, env, proc
 def test_the_record_says_whether_the_avx512_tile_kernels_ran(tiles, value, tmp_path, host_tools):
     job = run(tmp_path, host_tools, env={"STUB_TILES": tiles})
     assert recorded(job)["args"][-2:] == ["--char", f"avx512_tiles={value}"]
+
+
+@pytest.mark.parametrize("itype, cores, build, cpuinfo, chars", [
+    pytest.param("hpc8a.96xlarge", "192", HPC8A_BUILD, CPUINFO_AVX512, ["target_cpu=hpc8a", "isa=avx512"],
+                 id="hpc8a, avx512"),
+    pytest.param("hpc6a.48xlarge", "96", ("3.0.2-hpc6a", {"NAMD_TARGET_CPU": "hpc6a", "NAMD_ISA": "avx2"}),
+                 CPUINFO_AVX2, ["target_cpu=hpc6a", "isa=avx2"], id="hpc6a, avx2"),
+    pytest.param("hpc8a.96xlarge", "192", ("3.0.2-hpc8a", {"NAMD_TARGET_CPU": "hpc8a"}), CPUINFO_AVX512,
+                 ["target_cpu=hpc8a"], id="a target and no instruction set"),
+    pytest.param("hpc8a.96xlarge", "192", ("3.0.2", None), CPUINFO_AVX512, [], id="neither"),
+])
+def test_the_record_names_the_builds_target_and_instruction_set(itype, cores, build, cpuinfo, chars, tmp_path,
+                                                                 host_tools):
+    """--char target_cpu and --char isa from the build's env script (NAMD_TARGET_CPU, NAMD_ISA), before the layout
+    and the kernels; an env script that sets neither adds neither."""
+    job = run(tmp_path, host_tools, itype=itype, builds=(build,), cpuinfo=cpuinfo, env={"SLURM_CPUS_ON_NODE": cores})
+    args = recorded(job)["args"]
+    assert args[:args.index("--metric")] == [word for char in chars for word in ("--char", char)]
 
 
 @pytest.mark.parametrize("rc", [1, 3])
@@ -1580,7 +1601,7 @@ def test_the_contribution_recorder_records_the_run_in_a_dry_run(tmp_path, host_t
         "time_to_solution_seconds": "12.500000", "ns_per_day": "4", "days_per_ns": "0.25", "nsteps": "1000",
         "timestep_fs": "1", "discipline": "MD", "atoms_million": "0.123456", "namd_version": "3.0.2",
         "namd_platform": "Linux-x86_64-MPI-smp", "provenance_origin": "external", "provenance_source_id": "TestOrg",
-        "procs_per_node": "1", "pes_per_proc": "191", "avx512_tiles": "on"}
+        "procs_per_node": "1", "pes_per_proc": "191", "avx512_tiles": "on", "target_cpu": "hpc8a", "isa": "avx512"}
     assert "WARN" not in job.proc.stderr and "NOTE:" not in job.proc.stderr, job.proc.stderr
     (run_dir,) = job.run_dirs()
     assert not list(run_dir.glob("*.json"))

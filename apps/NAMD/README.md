@@ -715,7 +715,9 @@ and the time step, NAMD's version and platform, the nodes, and the cores the run
 per node, at most the node's cores. The launcher also hands the recorder what makes runs comparable, under the names
 the dataset uses for them (`--metric procs_per_node=<PROCS_PER_NODE> --metric pes_per_proc=<PPN> --char
 avx512_tiles=on|off`; `on` when `namd.out` says the AVX-512 tile-list kernels are `ENABLED`), so that records of runs
-made with other layouts or kernels stay apart.
+made with other layouts or kernels stay apart. It also passes the build's target and instruction set, which the env
+script of a build made by `x86/build_namd_x86.sbatch` names (`--char target_cpu=<TARGET_CPU> --char isa=avx512|avx2`),
+so that records of runs of other builds stay apart too. An env script that names neither adds neither.
 
 ## Files
 
