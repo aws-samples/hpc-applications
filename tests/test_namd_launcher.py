@@ -43,8 +43,9 @@ These tests pin:
   167 pin the communication thread to the first core of the flexible-cores list of PPN + 1 cores in
   Utils/flexible-cores/hello-cpu.openmpi.explicit.sbatch and the PEs to the rest, which puts (PPN + 1) / 24 threads on
   every CCD, on every node; PPN 191 and 192 fill the node; any other PPN stops the job before anything runs. With no
-  instance type, lscpu decides (in the C locale), and only where the type changes what the job does: a 192-core AMD
-  node gets the same check and lists, any other node none, each with a NOTE. Other types get no list and no check;
+  instance type (each answer that gives none), lscpu decides (in the C locale), and only where the type changes what
+  the job does: a 192-core AMD node gets the same check and lists, any other node none, each with a NOTE. Other types
+  get no list and no check;
 - processes per node (PROCS_PER_NODE, P): mpirun's -np and --map-by, and on a full node each process on G = cores / P
   consecutive cores, its communication thread on the first (+commap 0-<C-1>:G) and its G - 1 PEs on the others
   (+pemap 1-<C-1>:G.<G-1>), which these tests expand as Charm++ does and check core by core; the P values refused
@@ -1029,14 +1030,24 @@ NOTE_SKIP = ("NOTE: no instance type from the instance metadata, and lscpu does 
              "flexible-cores check and lists for hpc8a.96xlarge and hpc7a.96xlarge are skipped")
 
 
-def test_with_no_type_a_192_core_amd_node_gets_the_check(tmp_path, host_tools):
-    job = run(tmp_path / "63", host_tools, imds="none", env={"PPN": "63", "STUB_LSCPU": "amd-192"})
+def no_type_env(text: str | None) -> dict[str, str]:
+    """The job environment of a NO_TYPE answer: the metadata's text, for the answers that are not a type name."""
+    return {"STUB_IMDS_TEXT": text} if text is not None else {}
+
+
+@pytest.mark.parametrize("imds, text", NO_TYPE)
+def test_with_no_type_a_192_core_amd_node_gets_the_check(imds, text, tmp_path, host_tools):
+    """Every answer that gives no instance type (none, an HTTP error, a cut-off or not-a-type answer) leaves lscpu
+    to decide, and a 192-core AMD node then gets hpc8a.96xlarge's and hpc7a.96xlarge's check."""
+    job = run(tmp_path / "63", host_tools, imds=imds,
+              env={"PPN": "63", "STUB_LSCPU": "amd-192", **no_type_env(text)})
     assert_refused(job, flex_error(63, "this 192-core AMD node", "this node"))
     assert NOTE_APPLY in job.err
 
 
-def test_with_no_type_a_192_core_amd_node_gets_the_lists(tmp_path, host_tools):
-    job = run(tmp_path, host_tools, imds="none", env={"PPN": "95", "STUB_LSCPU": "amd-192"})
+@pytest.mark.parametrize("imds, text", NO_TYPE)
+def test_with_no_type_a_192_core_amd_node_gets_the_lists(imds, text, tmp_path, host_tools):
+    job = run(tmp_path, host_tools, imds=imds, env={"PPN": "95", "STUB_LSCPU": "amd-192", **no_type_env(text)})
     commap, pemap = maps(started(job))
     listed = flexible_cores_lists()[96]
     assert commap == str(listed[0]) and pemap == ",".join(map(str, listed[1:]))
