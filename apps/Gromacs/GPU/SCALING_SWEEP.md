@@ -1,8 +1,8 @@
-# Phase 3 GROMACS GPU scaling sweep — runbook
+# GROMACS GPU scaling sweep — runbook
 
 This document is the operational checklist for the GPU scaling sweep:
 
-> Run a Phase 3 chart sweep (1, 2, 4, 8 GPUs on g6e and p5; benchMEM and
+> Run a chart sweep (1, 2, 4, 8 GPUs on g6e and p5; benchMEM and
 > benchPEP-h); update `generate_charts.py` to render
 > `Gromacs-<Workload>-P5VsG6e.png`.
 
@@ -12,26 +12,19 @@ The sweep is the data feed for the GPU chart in
 populated) and the embedded PNGs in [`apps/Gromacs/README.md`](../README.md).
 
 It is **not** runnable from a developer laptop — it must run on the head
-node of a GPU cluster (g6e and p5 partitions, reached via the same
-bastion topology as the CPU clusters). The artefacts in this directory
-are intended to be `git pull`'d on the cluster head node and invoked
-there.
+node of a GPU cluster with g6e and p5 partitions. The artefacts in this
+directory are intended to be `git pull`'d on the cluster head node and
+invoked there.
 
 ## Status
 
-**Documented, awaiting live execution.**
-
-Phase 3 is intentionally future-scoped per the spec — the GPU scripts and
-this runbook are committed so the layout and flow can be reviewed by
-reading the source, but the live cluster validation (smoke build, smoke
-benchmarks, this scaling sweep) requires SSH access to provisioned g6e
-(L40S) and p5 (H100) clusters. Until that hardware is available, the
-prerequisites below are not all met (see § Prerequisites). Once they
-are, the operator runs `scaling_sweep_manifest.sh` on the head node,
-waits for the 32 jobs to complete, runs `../dynamodb/scan_sweep.sh` to
-confirm DynamoDB landed every record, then pastes the per-replicate
-means into `Doc/img/Gromacs/generate_charts.py` and flips
-`data_available_gpu = True`.
+To run this sweep on a cluster with g6e (L40S) and p5 (H100) partitions,
+the operator meets the prerequisites below, runs
+`scaling_sweep_manifest.sh` on the head node, waits for the 32 jobs to
+complete, and runs `../dynamodb/scan_sweep.sh` to confirm DynamoDB landed
+every record. For GROMACS GPU throughput, the README recommends the MPS
+GPU-sharing benchmark instead: see Performance → GPU in
+[`apps/Gromacs/README.md`](../README.md).
 
 ## Prerequisites
 
@@ -39,13 +32,13 @@ Tick each box **before** running the manifest. Submitting the full sweep
 with any of these red burns g6e/p5 hours (p5 in particular is expensive)
 and / or produces records the chart pipeline can't consume.
 
-| # | Check | How to verify | Spec task |
-|---|---|---|---|
-| 1 | GPU build artefacts exist on FSx for both L40S and H100 | `ls /fsx/gromacs/x86_64-cuda12-l40s/v2024.4/{tmpi,ompi}/bin/gmx*` and `ls /fsx/gromacs/x86_64-cuda12-h100/v2024.4/{tmpi,ompi}/bin/gmx*` each return two binaries; `/fsx/gromacs/x86_64-cuda12-l40s/v2024.4/tmpi/bin/gmx --version \| grep -E 'GPU support: CUDA\|AVX_512'` matches both lines; same for the H100 prefix | 17.1, 19 |
-| 2 | GPU benchmark smoke runs produced `Performance:` lines on **both** instance families AND `GPU_COUNT` validation rejects out-of-range values | A 1-GPU `MODEL=RNAse` submission of `gromacs-benchmark.sbatch` on g6e and a 1-GPU `MODEL=benchMEM` submission on p5 each leave a non-zero `ns/day:` in their slurm log within ~10 min; a multi-GPU run (4-GPU benchMEM on g6e and 8-GPU benchMEM on p5) confirms Thread_MPI multi-GPU works and the topology classification line (`GPU topology: NVLink/NVSwitch/PCIe`) is present; `GPU_COUNT=0`, `GPU_COUNT=9`, and `GPU_COUNT=` (greater than detected GPUs) submissions are rejected at submit time with a descriptive error | 18.1, 19 |
-| 3 | `Gromacs_Benchmarks` table is `ACTIVE` in `us-east-1` (provisioned in Phase 1) | `aws dynamodb describe-table --table-name Gromacs_Benchmarks --region us-east-1 --query 'Table.TableStatus' --output text` returns `ACTIVE` | 3.1 |
-| 4 | `dynamodb:PutItem` on `Gromacs_Benchmarks` is attached to the **GPU cluster** compute role | `salloc -p g6e -N1 --gres=gpu:1 -t 5:00 bash -lc 'aws dynamodb put-item --table-name Gromacs_Benchmarks --region us-east-1 --item ''{"job_id":{"S":"smoke-gpu"},"config":{"S":"0N-0rpn-test"}}'''` succeeds, then a follow-up `delete-item` cleans up. **The Phase 1 IAM policy attached the permission to the x86 cluster role and Phase 2 added the Arm cluster role — Phase 3 needs the same scoped policy on the GPU cluster role.** | 3.2 |
-| 5 | Cluster copy of the launcher exists with the DynamoDB call site **uncommented** | `grep -c '^aws dynamodb put-item' /fsx/gromacs/scripts/GPU/gromacs-benchmark.sbatch` is at least 1 (the public-repo copy is `0`) — see [`apps/Gromacs/dynamodb/README.md`](../dynamodb/README.md) for the deploy-time uncomment recipe. Phase 3 records additionally carry `gpu_count` and `cuda_version` attributes the recorder appends only when both env vars are set | 18.1, 19 |
+| # | Check | How to verify |
+|---|---|---|
+| 1 | GPU build artefacts exist on FSx for both L40S and H100 | `ls /fsx/gromacs/x86_64-cuda12-l40s/v2024.4/{tmpi,ompi}/bin/gmx*` and `ls /fsx/gromacs/x86_64-cuda12-h100/v2024.4/{tmpi,ompi}/bin/gmx*` each return two binaries; `/fsx/gromacs/x86_64-cuda12-l40s/v2024.4/tmpi/bin/gmx --version \| grep -E 'GPU support: CUDA\|AVX_512'` matches both lines; same for the H100 prefix |
+| 2 | GPU benchmark smoke runs produced `Performance:` lines on **both** instance families AND `GPU_COUNT` validation rejects out-of-range values | A 1-GPU `MODEL=RNAse` submission of `gromacs-benchmark.sbatch` on g6e and a 1-GPU `MODEL=benchMEM` submission on p5 each leave a non-zero `ns/day:` in their slurm log; a multi-GPU run (4-GPU benchMEM on g6e and 8-GPU benchMEM on p5) confirms Thread_MPI multi-GPU works and the topology classification line (`GPU topology: NVLink/NVSwitch/PCIe`) is present; `GPU_COUNT=0`, `GPU_COUNT=9`, and `GPU_COUNT=` (greater than detected GPUs) submissions are rejected at submit time with a descriptive error |
+| 3 | `Gromacs_Benchmarks` table is `ACTIVE` in `us-east-1` (the table the x86 and Arm sweeps use) | `aws dynamodb describe-table --table-name Gromacs_Benchmarks --region us-east-1 --query 'Table.TableStatus' --output text` returns `ACTIVE` |
+| 4 | `dynamodb:PutItem` on `Gromacs_Benchmarks` is attached to the **GPU cluster** compute role | `salloc -p g6e -N1 --gres=gpu:1 -t 5:00 bash -lc 'aws dynamodb put-item --table-name Gromacs_Benchmarks --region us-east-1 --item ''{"job_id":{"S":"smoke-gpu"},"config":{"S":"0N-0rpn-test"}}'''` succeeds, then a follow-up `delete-item` cleans up. **The GPU cluster's compute role needs the same scoped policy as the x86 and Arm clusters'.** |
+| 5 | Cluster copy of the launcher exists with the DynamoDB call site **uncommented** | `grep -c '^aws dynamodb put-item' /fsx/gromacs/scripts/GPU/gromacs-benchmark.sbatch` is at least 1 (the public-repo copy is `0`) — see [`apps/Gromacs/dynamodb/README.md`](../dynamodb/README.md) for the deploy-time uncomment recipe. GPU records additionally carry `gpu_count` and `cuda_version` attributes the recorder appends only when both env vars are set |
 
 If you can tick (1) but not (2), do the smoke runs as specified in the prerequisites
 before launching the sweep. If you can't tick (4), attach the inline
@@ -78,8 +71,8 @@ steps 1-5 all green.
 All jobs are **single-node** — both g6e.48xlarge (8x L40S) and
 p5.48xlarge (8x H100) ship up to 8 GPUs in one chassis, and the
 launcher's `GPU_COUNT` validation tops out at `min(8, nvidia-smi -L
-count)`. Multi-node GPU runs (Library_MPI under `mpirun`) are out of
-Phase 3 scope and are not part of this manifest.
+count)`. Multi-node GPU runs (Library_MPI under `mpirun`) are not part
+of this manifest.
 The launcher still supports them when `GPU_COUNT` exceeds GPUs/node —
 see [`apps/Gromacs/GPU/gromacs-benchmark.sbatch`](gromacs-benchmark.sbatch)
 for the path.
@@ -99,10 +92,9 @@ On the GPU cluster head node:
 cd /fsx/gromacs/scripts/GPU      # or wherever you've git-pull'd the repo
 ./scaling_sweep_manifest.sh
 
-# 3. Wait for the queue to drain. Total wall time ~3-6 h depending on
-#    queue contention; the 1-GPU benchPEP-h jobs are the longest single
-#    runs at ~30-60 minutes per replicate (12M-atom system on a single
-#    GPU). 8-GPU runs are short by comparison.
+# 3. Wait for the queue to drain. The 1-GPU benchPEP-h jobs are the
+#    longest single runs (12M-atom system on a single GPU); 8-GPU runs
+#    are short by comparison.
 watch -n 30 'squeue -u $USER'
 ```
 
@@ -138,10 +130,10 @@ cd apps/Gromacs/dynamodb
 ```
 
 `scan_sweep.sh` is architecture-agnostic — it groups rows by
-`instance_type`, so the output for a Phase 3 sweep will include both
-`g6e.48xlarge` and `p5.48xlarge` rows alongside any Phase 1 / Phase 2
+`instance_type`, so the output for a GPU sweep will include both
+`g6e.48xlarge` and `p5.48xlarge` rows alongside any x86 or Arm sweep's
 rows still in the table. Filter on `--since` to scope to the window
-the GPU sweep actually ran. Phase 3 records additionally carry
+the GPU sweep actually ran. GPU records additionally carry
 `gpu_count` and `cuda_version` attributes — the helper renders them
 alongside `nodes` and `instance_type` when present.
 
@@ -207,24 +199,24 @@ and commit.
 
 ## Why this isn't auto-submitted
 
-Same three reasons as the Phase 1 and Phase 2 sweeps, ported to the GPU
+Same three reasons as for the x86 and Arm sweeps, ported to the GPU
 cluster:
 
-1. **Cost** — 32 g6e/p5 jobs at 1-8 GPUs consume real cluster hours that
-   bill against an internal AWS account. p5 (H100) hourly cost is
+1. **Cost** — 32 g6e/p5 jobs at 1-8 GPUs consume real cluster hours,
+   billed to the AWS account that runs the cluster. p5 (H100) hourly cost is
    meaningfully higher than the CPU partitions, so an operator
    confirmation step matters more here than on the CPU sweeps.
-2. **Determinism** — running the sweep before tasks 17 and 18 are
-   validated produces records the chart pipeline can't consume (e.g.
+2. **Determinism** — running the sweep before prerequisites 1, 2 and 5 are
+   green produces records the chart pipeline can't consume (e.g.
    GPU_COUNT validation broken, topology classification misreporting
    NVSwitch as PCIe, or the `-nb gpu -pme gpu -bonded gpu -update gpu`
    offload split silently falling back to CPU on smaller GPUs). The
    prerequisite checklist above exists to prevent that.
-3. **DynamoDB blast radius** — the `Gromacs_Benchmarks` table is shared
-   across teams and across phases (Phase 1 and Phase 2 records are still
-   in the table); ad-hoc auto-runs would clutter it with mis-tagged
-   records. The scan helper has a `--since` knob exactly so we can scope
-   to a known sweep window without filtering on opaque job-id lists.
+3. **DynamoDB blast radius** — the `Gromacs_Benchmarks` table can hold the
+   records of other users and other sweeps (the x86 and Arm sweeps' among
+   them); ad-hoc auto-runs would clutter it with mis-tagged records. The
+   scan helper's `--since` option scopes a scan to one sweep's window
+   without filtering on opaque job-id lists.
 
 When the prerequisites are green and the operator wants to run the
 sweep, there's nothing surprising — `scaling_sweep_manifest.sh` is a

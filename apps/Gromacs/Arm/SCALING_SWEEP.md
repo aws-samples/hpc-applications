@@ -1,8 +1,8 @@
-# Phase 2 GROMACS scaling sweep — runbook
+# GROMACS Arm scaling sweep — runbook
 
 This document is the operational checklist for the Arm (Graviton) scaling sweep:
 
-> Submit (1N, 2N, 4N) × {benchMEM, benchPEP-h} × 3 replicates on hpc7g and
+> Submit (1N, 2N, 4N) × {benchMEM, benchPEP-h} × 2 replicates on hpc7g and
 > m8g (24 jobs); pull means from DynamoDB; update
 > `Doc/img/Gromacs/generate_charts.py` Arm section with real data; produce
 > `Gromacs-<Workload>-Graviton3VsGraviton4.png`; embed in the Performance
@@ -32,13 +32,13 @@ Tick each box **before** running the manifest. Submitting the full sweep
 with any of these red burns hpc7g/m8g hours and / or produces records the
 chart pipeline can't consume.
 
-| # | Check | How to verify | Spec task |
-|---|---|---|---|
-| 1 | Arm build artefacts exist on FSx for both Graviton3E (OMPI 5) and Graviton4 (OMPI 5) | `ls /fsx/gromacs/aarch64-graviton3-ompi5/v2024.4/{tmpi,ompi}/bin/gmx*` and `ls /fsx/gromacs/aarch64-graviton4-ompi5/v2024.4/{tmpi,ompi}/bin/gmx*` each return two binaries; `/fsx/gromacs/aarch64-graviton3-ompi5/v2024.4/tmpi/bin/gmx --version \| grep ARM_SVE` matches; same for the Graviton4 prefix | 11.1, 13 |
-| 2 | Arm benchmark smoke runs produced `Performance:` lines on **both** partitions | A 1-node `MODEL=RNAse` submission of `gromacs-benchmark.sbatch` on hpc7g and a 1-node `MODEL=benchMEM` submission on m8g (`--ntasks-per-node=192`) each leave a non-zero `ns/day:` in their slurm log within ~10 min; a 4N benchPEP-h submission on m8g at 192 ranks/node confirms OpenMPI 5 endpoint scaling | 12.1, 13 |
-| 3 | `Gromacs_Benchmarks` table is `ACTIVE` in `us-east-1` (provisioned in Phase 1) | `aws dynamodb describe-table --table-name Gromacs_Benchmarks --region us-east-1 --query 'Table.TableStatus' --output text` returns `ACTIVE` | 3.1 |
-| 4 | `dynamodb:PutItem` on `Gromacs_Benchmarks` is attached to the **Arm cluster** compute role | `salloc -p hpc7g -N1 -t 5:00 bash -lc 'aws dynamodb put-item --table-name Gromacs_Benchmarks --region us-east-1 --item ''{"job_id":{"S":"smoke-arm"},"config":{"S":"0N-0rpn-test"}}'''` succeeds, then a follow-up `delete-item` cleans up. **The Phase 1 IAM policy attached the permission to the x86 cluster role only — re-attach the same scoped policy to the Arm cluster role.** | 3.2 |
-| 5 | Cluster copy of the launcher exists with the DynamoDB call site **uncommented** | `grep -c '^aws dynamodb put-item' /fsx/gromacs/scripts/Arm/gromacs-benchmark.sbatch` is at least 1 (the public-repo copy is `0`) — see [`apps/Gromacs/dynamodb/README.md`](../dynamodb/README.md) for the deploy-time uncomment recipe | 12.1, 13 |
+| # | Check | How to verify |
+|---|---|---|
+| 1 | Arm build artefacts exist on FSx for both Graviton3E (OMPI 5) and Graviton4 (OMPI 5) | `ls /fsx/gromacs/aarch64-graviton3-ompi5/v2024.4/{tmpi,ompi}/bin/gmx*` and `ls /fsx/gromacs/aarch64-graviton4-ompi5/v2024.4/{tmpi,ompi}/bin/gmx*` each return two binaries; `/fsx/gromacs/aarch64-graviton3-ompi5/v2024.4/tmpi/bin/gmx --version \| grep ARM_SVE` matches; same for the Graviton4 prefix |
+| 2 | Arm benchmark smoke runs produced `Performance:` lines on **both** partitions | A 1-node `MODEL=RNAse` submission of `gromacs-benchmark.sbatch` on hpc7g and a 1-node `MODEL=benchMEM` submission on m8g (`--ntasks-per-node=192`) each leave a non-zero `ns/day:` in their slurm log; a 4N benchPEP-h submission on m8g at 192 ranks/node confirms OpenMPI 5 endpoint scaling |
+| 3 | `Gromacs_Benchmarks` table is `ACTIVE` in `us-east-1` (the table the x86 sweep uses) | `aws dynamodb describe-table --table-name Gromacs_Benchmarks --region us-east-1 --query 'Table.TableStatus' --output text` returns `ACTIVE` |
+| 4 | `dynamodb:PutItem` on `Gromacs_Benchmarks` is attached to the **Arm cluster** compute role | `salloc -p hpc7g -N1 -t 5:00 bash -lc 'aws dynamodb put-item --table-name Gromacs_Benchmarks --region us-east-1 --item ''{"job_id":{"S":"smoke-arm"},"config":{"S":"0N-0rpn-test"}}'''` succeeds, then a follow-up `delete-item` cleans up. **The Arm cluster's compute role needs the same scoped policy as the x86 cluster's.** |
+| 5 | Cluster copy of the launcher exists with the DynamoDB call site **uncommented** | `grep -c '^aws dynamodb put-item' /fsx/gromacs/scripts/Arm/gromacs-benchmark.sbatch` is at least 1 (the public-repo copy is `0`) — see [`apps/Gromacs/dynamodb/README.md`](../dynamodb/README.md) for the deploy-time uncomment recipe |
 
 If you can tick (1) but not (2), do the smoke runs as specified in the prerequisites
 before launching the sweep. If you can't tick (4), attach the inline
@@ -64,11 +64,9 @@ steps 1-5 all green.
 | m8g | 4 | 192 | benchPEP-h | 2 | 2 |
 | **Total** | | | | | **24** |
 
-The spec text says "3 replicates" but tallies "24 jobs" — same wording
-discrepancy noted for the x86 sweep. `3 × 2 × 3 × 2 = 36`, not 24, so we honour the
-**24-job** tally: 2 replicates per cell × 6 cells × 2 partitions. If
-during analysis any cell shows replica-to-replica spread greater than
-~3 % we'll add a third replicate to that cell only. Set `REPLICATES=3`
+The manifest runs 2 replicates per cell by default: 2 replicates × 6 cells
+× 2 partitions = 24 jobs. If a cell's replicates spread by more than about
+3 %, run a third replicate of that cell. Set `REPLICATES=3`
 when invoking the manifest if you'd rather collect 36 jobs up front for
 tighter error bars; the chart pipeline consumes either shape.
 
@@ -89,9 +87,8 @@ On the Arm cluster head node:
 cd /fsx/gromacs/scripts/Arm     # or wherever you've git-pull'd the repo
 ./scaling_sweep_manifest.sh
 
-# 3. Wait for the queue to drain. Total wall time ~3-5 h depending on
-#    queue contention; m8g 4N benchPEP-h is the longest single job at
-#    ~30-45 minutes per replicate.
+# 3. Wait for the queue to drain. m8g 4N benchPEP-h is the longest
+#    single job.
 watch -n 30 'squeue -u $USER'
 ```
 
@@ -127,8 +124,8 @@ cd apps/Gromacs/dynamodb
 ```
 
 `scan_sweep.sh` is architecture-agnostic — it groups rows by
-`instance_type`, so the output for a Phase 2 sweep will include both
-`hpc7g.16xlarge` and `m8g.48xlarge` rows alongside any Phase 1 hpc8a /
+`instance_type`, so the output for an Arm sweep will include both
+`hpc7g.16xlarge` and `m8g.48xlarge` rows alongside any x86 sweep's hpc8a /
 hpc7a rows still in the table. Filter on `--since` to scope to the
 window the Arm sweep actually ran.
 
@@ -181,20 +178,20 @@ and commit.
 
 ## Why this isn't auto-submitted
 
-Same three reasons as the Phase 1 sweep, ported to the Arm cluster:
+Same three reasons as for the x86 sweep, ported to the Arm cluster:
 
-1. **Cost** — 24 hpc7g/m8g jobs at 1-4 nodes consume real cluster hours
-   that bill against an internal AWS account. We require an operator
-   confirmation step before incurring that.
-2. **Determinism** — running the sweep before tasks 11 and 13 are
-   validated produces records the chart pipeline can't consume (e.g.
+1. **Cost** — 24 hpc7g/m8g jobs at 1-4 nodes consume real cluster hours,
+   billed to the AWS account that runs the cluster. The manifest asks the
+   operator to confirm before it submits them.
+2. **Determinism** — running the sweep before prerequisites 1, 2 and 5 are
+   green produces records the chart pipeline can't consume (e.g.
    m8g jobs running at 64 ranks/node instead of 192). The prerequisite
    checklist above exists to prevent that.
-3. **DynamoDB blast radius** — the `Gromacs_Benchmarks` table is shared
-   across teams and across phases (Phase 1 records are still in the
-   table); ad-hoc auto-runs would clutter it with mis-tagged records.
-   The scan helper has a `--since` knob exactly so we can scope to a
-   known sweep window without filtering on opaque job-id lists.
+3. **DynamoDB blast radius** — the `Gromacs_Benchmarks` table can hold the
+   records of other users and other sweeps (the x86 sweep's among them);
+   ad-hoc auto-runs would clutter it with mis-tagged records. The scan
+   helper's `--since` option scopes a scan to one sweep's window without
+   filtering on opaque job-id lists.
 
 When the prerequisites are green and the operator wants to run the
 sweep, there's nothing surprising — `scaling_sweep_manifest.sh` is a

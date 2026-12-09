@@ -70,19 +70,18 @@ NCCL needs no extra settings: the container ships the AWS OFI NCCL plugin and NC
 
 ## Expected results (p5en.48xlarge, 2 nodes)
 
-Measured on 2026-09-24 with `hpc-benchmarks` 26.02.01, in two runs on different node pairs (host EFA installer 1.50.0, NVIDIA driver 595.71.05):
+Measured on 2026-09-24 with `hpc-benchmarks` 26.02.01, in two runs on different node pairs (host EFA installer 1.50.0, NVIDIA driver 595.71.05). Each value is a test's bus bandwidth, the mean of the two runs, relative to the bus bandwidth of NCCL All-Reduce at 4 GB (= 1.00), so higher is faster:
 
-| Test | Message size | Result |
-|------|--------------|--------|
-| NCCL All-Reduce, bus bandwidth | 128 MB | 317-329 GB/s |
-| NCCL All-Reduce, bus bandwidth | 1 GB | 434-442 GB/s |
-| NCCL All-Reduce, bus bandwidth | 4 GB | 458-464 GB/s |
-| NCCL All-to-All, bus bandwidth | 128 MB | 74 GB/s |
-| OSU MPI Latency | 8 B | 12.9-13.3 μs |
-| OSU MPI Bandwidth | 4 MB | 39.6-46.7 GB/s |
-| OSU MPI All-Reduce, 16 ranks | 1 MB | 604-627 μs |
+| Test | Message size | Relative bus bandwidth |
+|------|--------------|------------------------|
+| NCCL All-Reduce | 128 MB | 0.70 |
+| NCCL All-Reduce | 1 GB | 0.95 |
+| NCCL All-Reduce | 4 GB | 1.00 (reference) |
+| NCCL All-to-All | 128 MB | 0.16 |
 
-Compare the large-message rows. The `# Avg bus bandwidth` line that nccl-tests prints is the mean over all message sizes, so small messages dominate it (about 121 GB/s for this script's all-reduce sweep).
+Compare the large-message rows. The `# Avg bus bandwidth` line that nccl-tests prints is the mean over all message sizes, so small messages dominate it (for this script's all-reduce sweep, about 0.26 of the bus bandwidth at 4 GB).
+
+This page gives the OSU MPI tests no reference value: compare their latency, bandwidth and all-reduce time between node pairs of your own cluster, or before and after a change.
 
 ## Known issues
 

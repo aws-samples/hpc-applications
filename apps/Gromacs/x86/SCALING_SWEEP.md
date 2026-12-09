@@ -1,10 +1,10 @@
-# Phase 1 GROMACS scaling sweep — runbook
+# GROMACS x86 scaling sweep — runbook
 
 This document is the operational checklist for the x86 scaling sweep:
 
-> Submit (1N, 2N, 4N) × {benchMEM, benchPEP-h} × 3 replicates on hpc8a and
+> Submit (1N, 2N, 4N) × {benchMEM, benchPEP-h} × 2 replicates on hpc8a and
 > on hpc7a (24 jobs); confirm DynamoDB has every record for the sweep;
-> pull the means via the same scan helper used for LAMMPS.
+> pull the means with `../dynamodb/scan_sweep.sh`.
 
 The sweep was the data feed for the x86 charts of
 [`apps/Gromacs/README.md`](../README.md), drawn by the chart generators in
@@ -24,14 +24,13 @@ runs `scaling_sweep_manifest.sh` on the head node, waits for the jobs to
 complete, runs `../dynamodb/scan_sweep.sh` to confirm DynamoDB landed every
 record, then hands the values to the chart generator (see below).
 
-### Partition fallback — hpc7a if hpc8a is unavailable
+### Partition fallback — hpc7a in place of hpc8a
 
-The Phase 1 build is identical for hpc8a (Zen5) and hpc7a.96xlarge (Zen4):
+The x86 build is identical for hpc8a (Zen5) and hpc7a.96xlarge (Zen4):
 both are AVX-512 x86_64 and consume the same
-`/fsx/gromacs/x86_64/<tag>/{tmpi,ompi}` install tree. **If hpc8a is
-unavailable in the cluster** (capacity, maintenance, etc.), the smoke runs
-the smoke test and the full sweep can be executed on hpc7a alone
-without any code changes:
+`/fsx/gromacs/x86_64/<tag>/{tmpi,ompi}` install tree, so the smoke test
+and the full sweep can run on hpc7a alone, for example on a cluster with
+no hpc8a partition, without any code changes:
 
 - `scaling_sweep_manifest.sh` already iterates `PARTITIONS=(hpc8a hpc7a)`
   and constrains hpc7a to the `hpc7a-96xlarge` feature so the rank shape
@@ -68,13 +67,13 @@ Tick each box **before** running the manifest. Submitting the full sweep with
 any of these red burns hpc8a/hpc7a hours and / or produces records the chart
 pipeline can't consume.
 
-| # | Check | How to verify | Spec task |
-|---|---|---|---|
-| 1 | x86 build artefacts exist on FSx | `ls /fsx/gromacs/x86_64/v2024.4/{tmpi,ompi}/bin/gmx*` returns two binaries; `/fsx/gromacs/x86_64/v2024.4/tmpi/bin/gmx --version \| grep AVX_512` matches | 1.1, 2 |
-| 2 | x86 benchmark smoke run produced a `Performance:` line | A 1-node `MODEL=RNAse` submission of `gromacs-benchmark.sbatch` left a non-zero `ns/day:` in its slurm log within ~5 min. Run on `hpc8a` if available, **or fall back to `hpc7a` (`-p hpc7a`)** — the AVX-512 build path is identical, so a clean smoke on hpc7a satisfies this prerequisite when hpc8a is unavailable | 5.1, 6 |
-| 3 | `Gromacs_Benchmarks` table is `ACTIVE` in `us-east-1` | `aws dynamodb describe-table --table-name Gromacs_Benchmarks --region us-east-1 --query 'Table.TableStatus' --output text` returns `ACTIVE` | 3.1 |
-| 4 | `dynamodb:PutItem` on `Gromacs_Benchmarks` is attached to the compute role | `salloc -p hpc8a -N1 -t 5:00 bash -lc 'aws dynamodb put-item --table-name Gromacs_Benchmarks --region us-east-1 --item ''{"job_id":{"S":"smoke"},"config":{"S":"0N-0rpn-test"}}'''` succeeds, then a follow-up `delete-item` cleans up | 3.2 |
-| 5 | Cluster copy of the launcher exists with the DynamoDB call site **uncommented** | `grep -cE '^[[:space:]]*if \[ -x "\$\{DYNAMODB_RECORDER\}"' /fsx/gromacs/scripts/x86/gromacs-benchmark.sbatch` is at least 1 (the public-repo copy is `0`). The launcher invokes the recorder helper at `${DYNAMODB_RECORDER}` rather than calling `aws dynamodb put-item` directly, so grep on the recorder-call line — not on `aws dynamodb put-item` — to verify deployment | 5.1, 6 |
+| # | Check | How to verify |
+|---|---|---|
+| 1 | x86 build artefacts exist on FSx | `ls /fsx/gromacs/x86_64/v2024.4/{tmpi,ompi}/bin/gmx*` returns two binaries; `/fsx/gromacs/x86_64/v2024.4/tmpi/bin/gmx --version \| grep AVX_512` matches |
+| 2 | x86 benchmark smoke run produced a `Performance:` line | A 1-node `MODEL=RNAse` submission of `gromacs-benchmark.sbatch` left a non-zero `ns/day:` in its slurm log. Run it on `hpc8a` or on `hpc7a` (`-p hpc7a`): the AVX-512 build path is identical, so a clean smoke run on either partition satisfies this prerequisite |
+| 3 | `Gromacs_Benchmarks` table is `ACTIVE` in `us-east-1` | `aws dynamodb describe-table --table-name Gromacs_Benchmarks --region us-east-1 --query 'Table.TableStatus' --output text` returns `ACTIVE` |
+| 4 | `dynamodb:PutItem` on `Gromacs_Benchmarks` is attached to the compute role | `salloc -p hpc8a -N1 -t 5:00 bash -lc 'aws dynamodb put-item --table-name Gromacs_Benchmarks --region us-east-1 --item ''{"job_id":{"S":"smoke"},"config":{"S":"0N-0rpn-test"}}'''` succeeds, then a follow-up `delete-item` cleans up |
+| 5 | Cluster copy of the launcher exists with the DynamoDB call site **uncommented** | `grep -cE '^[[:space:]]*if \[ -x "\$\{DYNAMODB_RECORDER\}"' /fsx/gromacs/scripts/x86/gromacs-benchmark.sbatch` is at least 1 (the public-repo copy is `0`). The launcher invokes the recorder helper at `${DYNAMODB_RECORDER}` rather than calling `aws dynamodb put-item` directly, so grep on the recorder-call line — not on `aws dynamodb put-item` — to verify deployment |
 
 If you can tick (1) but not (2), do the smoke run as specified in the prerequisites before
 launching the sweep. If you can't tick (4), attach the inline policy from
@@ -99,10 +98,9 @@ sweep is meant to run with steps 1-5 all green.
 | hpc7a | 4 | benchPEP-h | 2 | 2 |
 | **Total** | | | | **24** |
 
-The spec text says "3 replicates" but tallies "24 jobs". `3 × 2 × 3 × 2 = 36`,
-not 24, so we honour the **24-job** tally — 2 replicates per cell × 6 cells ×
-2 partitions. If during analysis any cell shows replica-to-replica spread
-greater than ~3 % we'll add a third replicate to that cell only.
+The manifest runs 2 replicates per cell by default: 2 replicates × 6 cells ×
+2 partitions = 24 jobs. If a cell's replicates spread by more than about
+3 %, run a third replicate of that cell.
 
 If you prefer 3 replicates per cell (36 jobs) for tighter error bars, set
 `REPLICATES=3` when invoking the manifest — both numbers are documented so
@@ -119,9 +117,7 @@ On the x86 cluster head node:
 cd /fsx/gromacs/scripts/x86      # or wherever you've git-pull'd the repo
 ./scaling_sweep_manifest.sh
 
-# 3. Wait for the queue to drain. With Phase 1 hpc8a/hpc7a queues each
-#    job should run in under 30 minutes; total wall time ~2-4 h depending
-#    on queue contention.
+# 3. Wait for the queue to drain.
 watch -n 30 'squeue -u $USER'
 ```
 
@@ -206,16 +202,16 @@ update the README's tables and text to match.
 The repository ships the manifest **as a script the operator runs**, not as
 a CI job that fires automatically, for three reasons:
 
-1. **Cost** — 24 hpc8a/hpc7a jobs at 1-4 nodes consume real cluster hours
-   that bill against an internal AWS account. We require an operator
-   confirmation step before incurring that.
-2. **Determinism** — running the sweep before tasks 2 and 6 are validated
-   produces records the chart pipeline can't consume; the prerequisite
+1. **Cost** — 24 hpc8a/hpc7a jobs at 1-4 nodes consume real cluster hours,
+   billed to the AWS account that runs the cluster. The manifest asks the
+   operator to confirm before it submits them.
+2. **Determinism** — running the sweep before prerequisites 1, 2 and 5 are
+   green produces records the chart pipeline can't consume; the prerequisite
    checklist above exists to prevent that.
-3. **DynamoDB blast radius** — the `Gromacs_Benchmarks` table is shared
-   across teams; ad-hoc auto-runs would clutter it with mis-tagged records.
-   The scan helper has a `--since` knob exactly so we can scope to a known
-   sweep window without filtering on opaque job-id lists.
+3. **DynamoDB blast radius** — the `Gromacs_Benchmarks` table can hold the
+   records of other users and other sweeps; ad-hoc auto-runs would clutter
+   it with mis-tagged records. The scan helper's `--since` option scopes a
+   scan to one sweep's window without filtering on opaque job-id lists.
 
 When the prerequisites are green and the operator wants to run the sweep,
 there's nothing surprising — `scaling_sweep_manifest.sh` is a one-line

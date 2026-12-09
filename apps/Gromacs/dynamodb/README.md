@@ -49,8 +49,8 @@ Tracking benchmark results in DynamoDB makes it easy to:
 | `hour_per_ns` | N | GROMACS `Performance:` hour/ns value |
 | `wall_time_s` | N | GROMACS `Wall t (s):` value |
 | `workdir` | S | Run directory on FSx |
-| `gpu_count` | N | Phase 3 only, present when GPU run |
-| `cuda_version` | S | Phase 3 only, present when GPU run |
+| `gpu_count` | N | GPU runs only |
+| `cuda_version` | S | GPU runs only |
 
 ## Setup
 
@@ -101,7 +101,7 @@ Attach the following inline policy to the role used by your compute nodes (e.g. 
 }
 ```
 
-This mirrors the `LAMMPS_Benchmarks` permission already attached to the same role set on both internal clusters — see [`apps/LAMMPS/dynamodb/README.md`](../../LAMMPS/dynamodb/README.md) for the reference pattern.
+LAMMPS's optional `record_to_dynamodb.sh` takes the same permission on its own table, `LAMMPS_Benchmarks`: see [`apps/LAMMPS/dynamodb/README.md`](../../LAMMPS/dynamodb/README.md).
 
 ### 3. Place this script under `/fsx/gromacs/scripts/dynamodb/` (or anywhere on shared storage) and uncomment the call site
 
