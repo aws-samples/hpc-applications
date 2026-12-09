@@ -131,14 +131,14 @@ echo always | sudo tee /sys/kernel/mm/transparent_hugepage/defrag
 
 ## Understanding Results
 
-STREAM reports bandwidth in MB/s for each operation. Example output:
+STREAM reports bandwidth in MB/s for each operation, and each operation's average, minimum and maximum time in seconds. Its output has this format, shown here with placeholders in place of the values:
 
 ```
 Function    Best Rate MB/s  Avg time     Min time     Max time
-Copy:       450000.0        0.019200     0.019100     0.019300
-Scale:      440000.0        0.019600     0.019500     0.019700
-Add:        480000.0        0.026800     0.026700     0.026900
-Triad:      475000.0        0.027100     0.027000     0.027200
+Copy:       <rate>          <time>       <time>       <time>
+Scale:      <rate>          <time>       <time>       <time>
+Add:        <rate>          <time>       <time>       <time>
+Triad:      <rate>          <time>       <time>       <time>
 ```
 
 ### Key Metrics
@@ -149,13 +149,13 @@ Triad:      475000.0        0.027100     0.027000     0.027200
 
 ### Expected Performance
 
-Typical STREAM Triad bandwidth for AWS HPC instances:
+Typical STREAM Triad bandwidth of AWS HPC instances, relative to one Hpc7a.96xlarge running 24 threads, one per CCD (= 1.00), so higher is faster:
 
-| Instance Type | Cores Used | Expected Triad BW | Notes |
+| Instance Type | Cores Used | Relative Triad BW | Notes |
 |---------------|------------|-------------------|-------|
-| Hpc6a.48xlarge | 12 (1/CCD) | ~400 GB/s | AMD EPYC 3rd Gen |
-| Hpc7a.96xlarge | 24 (1/CCD) | ~700 GB/s | AMD EPYC 4th Gen |
-| Hpc8a.96xlarge | 24 (1/CCD) | ~1000 GB/s | AMD EPYC 5th Gen |
+| Hpc6a.48xlarge | 12 (1/CCD) | ~0.6 | AMD EPYC 3rd Gen |
+| Hpc7a.96xlarge | 24 (1/CCD) | 1.00 (reference) | AMD EPYC 4th Gen |
+| Hpc8a.96xlarge | 24 (1/CCD) | ~1.4 | AMD EPYC 5th Gen |
 
 ## Performance Tuning Tips
 
