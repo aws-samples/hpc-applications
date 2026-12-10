@@ -264,6 +264,7 @@ Resources:
               samba-common-tools: []
               krb5-workstation: []
               openldap-clients: []
+              cyrus-sasl-gssapi: []
               policycoreutils-python: []
               openssl: []
     Properties:
@@ -311,8 +312,32 @@ Resources:
               0)
                 join_domain
                 sleep 10
-                echo "Registering ReadOnlyUser..."
-                echo "$ADMIN_PW" | adcli create-user -x -U Admin --domain="${DirectoryDomain}" --display-name=ReadOnlyUser ReadOnlyUser
+                # ReadOnlyUser is the account that ParallelCluster's SSSD binds as, and the directory's password policy
+                # expires passwords after 42 days. The node creates ReadOnlyUser on one domain controller and sets
+                # DONT_EXPIRE_PASSWORD (65536) in its userAccountControl there, as Admin over Kerberos (kinit reads the
+                # password on its standard input), then reads the flag back. A failure ends the setup before the signal.
+                DC=$(adcli info "${DirectoryDomain}" | sed -n 's/^domain-controller = //p')
+                [ -n "$DC" ]
+                echo "Registering ReadOnlyUser on $DC..."
+                echo "$ADMIN_PW" | adcli create-user -x -U Admin --domain="${DirectoryDomain}" --domain-controller="$DC" --display-name=ReadOnlyUser ReadOnlyUser
+                echo "Setting ReadOnlyUser's password not to expire..."
+                KRB5CCNAME=$(mktemp)
+                export KRB5CCNAME LDAPSASL_NOCANON=on
+                echo "$ADMIN_PW" | kinit "Admin@$(echo "${DirectoryDomain}" | tr '[:lower:]' '[:upper:]')" > /dev/null
+                read_only_user() {
+                  ldapsearch -LLL -Q -Y GSSAPI -o ldif-wrap=no -H "ldap://$DC" -b "DC=$(echo "${DirectoryDomain}" | sed 's/\./,DC=/g')" '(sAMAccountName=ReadOnlyUser)' userAccountControl
+                }
+                ENTRY=$(read_only_user)
+                DN=$(echo "$ENTRY" | sed -n 's/^dn: //p')
+                UAC=$(echo "$ENTRY" | sed -n 's/^userAccountControl: //p')
+                [ -n "$DN" ]
+                [ "$UAC" -ge 0 ]
+                printf 'dn: %s\nchangetype: modify\nreplace: userAccountControl\nuserAccountControl: %s\n-\n' "$DN" "$(( UAC | 65536 ))" | ldapmodify -Q -Y GSSAPI -H "ldap://$DC" > /dev/null
+                UAC=$(read_only_user | sed -n 's/^userAccountControl: //p')
+                [ "$(( UAC & 65536 ))" -ne 0 ]
+                kdestroy
+                unset KRB5CCNAME LDAPSASL_NOCANON
+                echo "ReadOnlyUser's password does not expire"
                 sleep 0.5
                 echo "Registering User..."
                 echo "$ADMIN_PW" | adcli create-user -x -U Admin --domain="${DirectoryDomain}" --display-name=user000 user000

@@ -7,7 +7,12 @@ update, so an update replaces the node when a newer image is out, and the new no
 anything else, the node asks Secrets Manager how many current versions the domain certificate secret has
 (DescribeSecret, which returns no value):
 - none on a first node, which then reads the admin password, joins the domain and makes the users and the
-  certificate; if it cannot read the password or join, the setup stops before it makes anything, with no signal;
+  certificate; if it cannot read the password or join, the setup stops before it makes anything, with no signal. The
+  first node creates ReadOnlyUser, the account that ParallelCluster's SSSD binds as, on the domain controller that
+  adcli info names, and sets DONT_EXPIRE_PASSWORD (65536) in its userAccountControl there, as Admin over Kerberos (the
+  password reaches kinit on its standard input only), so that the directory's password policy, which expires passwords
+  after 42 days, does not expire ReadOnlyUser's; it reads the flag back. If any of that fails, the setup stops before
+  it makes user000 or the certificate, with no signal. user000 keeps the policy;
 - one on a replacement node, which leaves the users and the certificate as they are, joins the domain when the admin
   password still works (the directory's password policy expires passwords, the admin password included), is left out
   of the domain otherwise, with one line in its log, and signals either way;
@@ -58,16 +63,28 @@ def assert_nothing_secret_shown(result: node.Result) -> None:
 
 
 def assert_makes_nothing(result: node.Result) -> None:
-    """The node creates no user, makes no certificate and puts no secret."""
+    """The node creates no user, changes none, makes no certificate and puts no secret."""
     assert result.operations("adcli") == [] and result.operations("openssl") == []
+    assert [c for c in result.calls if c.startswith(("kinit", "ldapsearch", "ldapmodify", "kdestroy"))] == []
     assert result.operations("aws secretsmanager put-secret-value") == []
 
 
 def setup_order(result: node.Result) -> list:
-    """The setup's calls that matter for its order: Secrets Manager, the domain join, the users, the certificate and
-    the signal (a refused call keeps only its operation and secret)."""
+    """The setup's calls that matter for its order: Secrets Manager, the domain join, the users and the change of
+    ReadOnlyUser's userAccountControl, the certificate and the signal (a refused call keeps only its operation and
+    secret)."""
     return [c.split(":")[0] for c in result.calls
-            if c.startswith(("aws secretsmanager", "realm", "adcli", "openssl", "cfn-signal"))]
+            if c.startswith(("aws secretsmanager", "realm", "adcli", "kinit", "ldapsearch", "ldapmodify", "kdestroy",
+                             "openssl", "cfn-signal"))]
+
+
+NEVER_EXPIRES = 0x10000  # DONT_EXPIRE_PASSWORD in userAccountControl
+CREATED = 514  # NORMAL_ACCOUNT | ACCOUNTDISABLE: adcli creates a user disabled, and Post's password reset enables it
+FIRST_DC = node.DOMAIN_CONTROLLERS[0]
+READ_ONLY_USER_STEPS = [
+    "adcli info corp.example.com", "adcli create-user ReadOnlyUser", "kinit Admin@CORP.EXAMPLE.COM",
+    f"ldapsearch ReadOnlyUser on {FIRST_DC}", f"ldapmodify ReadOnlyUser userAccountControl {CREATED | NEVER_EXPIRES}",
+    f"ldapsearch ReadOnlyUser on {FIRST_DC}", "kdestroy"]
 
 
 LEFT_OUT = "The node could not join the domain and is left out of it: to join it, run sudo realm join -U Admin " \
@@ -100,7 +117,8 @@ def test_a_first_node_creates_the_users_and_the_certificate_and_signals(tmp_path
     assert result.signal == "0"
     assert result.operations("aws secretsmanager describe-secret") == [
         "aws secretsmanager describe-secret DomainCertificateSecret"]
-    assert result.operations("adcli") == ["adcli create-user ReadOnlyUser", "adcli create-user user000"]
+    assert result.operations("adcli") == ["adcli info corp.example.com", "adcli create-user ReadOnlyUser",
+                                          "adcli create-user user000"]
     assert result.users == ["Admin", "ReadOnlyUser", "user000"]
     assert result.operations("aws secretsmanager put-secret-value") == [
         "aws secretsmanager put-secret-value DomainPrivateKeySecret",
@@ -112,12 +130,83 @@ def test_a_first_node_creates_the_users_and_the_certificate_and_signals(tmp_path
     assert setup_order(result) == [
         "aws secretsmanager describe-secret DomainCertificateSecret",
         "aws secretsmanager get-secret-value AdminPasswordSecret", "realm join corp.example.com",
-        "adcli create-user ReadOnlyUser", "adcli create-user user000", "openssl req",
+        *READ_ONLY_USER_STEPS, "adcli create-user user000", "openssl req",
         "aws secretsmanager put-secret-value DomainPrivateKeySecret",
         "aws secretsmanager put-secret-value DomainCertificateSecret", "cfn-signal 0 AdDomainAdminNode"]
-    assert result.left_in_working_directory == []
+    assert result.left_in_working_directory == [] and result.left_in_tmp == []
     assert_reads_only_the_admin_password(result)
     assert_nothing_secret_shown(result)
+
+
+@needs_bash
+def test_a_first_node_sets_read_only_users_password_never_to_expire_and_leaves_user000_to_the_policy(tmp_path, tools):
+    """ReadOnlyUser gets DONT_EXPIRE_PASSWORD on the domain controller it was created on, which the node names to
+    adcli and to every LDAP call, so the change does not wait for replication. The flag is added to what adcli set,
+    and the node removes its Kerberos ticket. user000 keeps the directory's policy."""
+    result = node.run(node.first_node(), tmp_path, tools)
+    assert result.signal == "0"
+    assert result.accounts["ReadOnlyUser"] == (FIRST_DC, CREATED | NEVER_EXPIRES)
+    assert result.accounts["user000"][1] & NEVER_EXPIRES == 0, result.accounts
+    assert [c for c in result.calls if c.startswith("ldapmodify")] == [
+        f"ldapmodify ReadOnlyUser userAccountControl {CREATED | NEVER_EXPIRES}"]
+    assert result.left_in_tmp == [], "the Kerberos ticket's file is left"
+    assert_nothing_secret_shown(result)
+
+
+def test_the_admin_password_reaches_every_command_on_its_standard_input_only():
+    """The rendered user data names $ADMIN_PW in its read from Secrets Manager and in four pipes into a command's
+    standard input: sudo realm join, adcli create-user (ReadOnlyUser), kinit and adcli create-user (user000). No LDAP
+    call takes a password: each binds with Kerberos (-Y GSSAPI), with no simple bind (-x, -D, -w, -W, -y)."""
+    lines = [line.strip() for line in node.render().splitlines()]
+    uses = [line for line in lines if "ADMIN_PW" in line]
+    assert uses[0].startswith("ADMIN_PW=$(aws secretsmanager get-secret-value "), uses
+    assert all(line.startswith('echo "$ADMIN_PW" | ') for line in uses[1:]), uses
+    commands = [line.split("|", 1)[1].split()[0] for line in uses[1:]]
+    assert commands == ["sudo", "adcli", "kinit", "adcli"], commands
+    assert uses[1].startswith('echo "$ADMIN_PW" | sudo realm join '), uses[1]
+    ldap = [line for line in lines if "ldapsearch" in line or "ldapmodify" in line]
+    assert len(ldap) == 2, ldap
+    for line in ldap:
+        assert "-Y GSSAPI" in line and "ldap://" in line, line
+        assert not any(f" {option} " in f" {line} " for option in ("-x", "-D", "-w", "-W", "-y")), line
+
+
+FAILURES = {
+    "no-domain-controller": ("no_domain_controller", ["adcli info corp.example.com"], ["Admin"]),
+    "kerberos-refused": ("kerberos_refused", READ_ONLY_USER_STEPS[:2] + ["kinit refused"], ["Admin", "ReadOnlyUser"]),
+    "modify-refused": ("modify_refused", READ_ONLY_USER_STEPS[:4] + ["ldapmodify ReadOnlyUser"],
+                       ["Admin", "ReadOnlyUser"]),
+    "modify-not-kept": ("modify_not_kept", READ_ONLY_USER_STEPS[:6], ["Admin", "ReadOnlyUser"]),
+}
+
+
+@needs_bash
+@pytest.mark.parametrize("failure", list(FAILURES))
+def test_a_first_node_that_cannot_keep_read_only_users_password_from_expiring_stops_with_no_signal(failure, tmp_path,
+                                                                                                   tools):
+    """No domain controller named, a refused kinit, a refused change, or a read-back without the flag: the setup
+    stops there (bash -e), before user000 and the certificate, and sends no signal, so CloudFormation fails the node's
+    creation once its creation policy runs out."""
+    flag, steps, users = FAILURES[failure]
+    world = node.first_node()
+    setattr(world, flag, True)
+    result = node.run(world, tmp_path, tools)
+    assert result.returncode != 0
+    assert result.signal is None
+    assert setup_order(result) == [
+        "aws secretsmanager describe-secret DomainCertificateSecret",
+        "aws secretsmanager get-secret-value AdminPasswordSecret", "realm join corp.example.com", *steps]
+    assert result.users == users
+    assert result.operations("openssl") == [] and result.operations("aws secretsmanager put-secret-value") == []
+    assert_nothing_secret_shown(result)
+
+
+def test_the_node_installs_the_sasl_plugin_that_a_kerberos_ldap_bind_needs():
+    """ldapsearch and ldapmodify load Cyrus SASL's GSSAPI plugin for -Y GSSAPI, from the cyrus-sasl-gssapi package,
+    which cfn-init installs with the clients that the setup calls."""
+    init = node.TEMPLATE["Resources"]["AdDomainAdminNode"]["Metadata"]["AWS::CloudFormation::Init"]
+    packages = init["install_dependencies"]["packages"]["yum"]
+    assert {"cyrus-sasl-gssapi", "krb5-workstation", "openldap-clients", "adcli"} <= set(packages), sorted(packages)
 
 
 REPLACEMENT_LABELS = {
