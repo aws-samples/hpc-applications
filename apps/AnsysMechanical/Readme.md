@@ -34,6 +34,11 @@ installer used for Fluent installs it — see
 ./Fluent-Install.sh /fsx s3://your_bucket/FLUIDSTRUCTURES_2026R1_LINX64.tgz
 ```
 
+The cluster's nodes must be allowed to read that package's bucket: on a cluster
+from this repository's templates, name the bucket in `NodeReadBucket1` or
+`NodeReadBucket2` at launch (see
+[What the cluster's nodes can reach](../../ParallelCluster/README.md#what-the-clusters-nodes-can-reach)).
+
 The solver then lives at `/fsx/ansys_inc/v261/ansys/bin/` (`mapdl`, `ansys261`).
 For multi-node runs it **must** be installed on a shared filesystem; we
 recommend [Amazon FSx for Lustre](https://aws.amazon.com/fsx/lustre/).

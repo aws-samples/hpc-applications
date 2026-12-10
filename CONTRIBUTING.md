@@ -40,6 +40,33 @@ GitHub provides additional document on [forking a repository](https://help.githu
 [creating a pull request](https://help.github.com/articles/creating-a-pull-request/).
 
 
+## Changing a boot script
+The ParallelCluster templates under [ParallelCluster/CloudFormation](ParallelCluster/CloudFormation) and the configs
+under [ParallelCluster/config](ParallelCluster/config) run the boot scripts of
+[ParallelCluster/post-install](ParallelCluster/post-install) as this repository held them at one commit. Each `Script`
+line names that commit's full SHA:
+`https://raw.githubusercontent.com/aws-samples/hpc-applications/<commit>/ParallelCluster/post-install/<file>`. So a pull
+request that changes a boot script holds two commits:
+
+1. The change to the script.
+2. Every `Script` line moved to the full SHA of the first commit. On the five templates that take `EarlierStackUpdate`,
+   the head node's line has two values: the `main` URL for `yes`, which stacks launched from earlier versions of the
+   templates still name and which stays as it is, and the pinned URL. Keep the head node's earlier pinned URL
+   selectable too: every stack launched from the earlier templates names it, and ParallelCluster refuses a stack
+   update that changes a head node's `Script` line, so CloudFormation would roll back every update of those stacks.
+   For example, give `EarlierStackUpdate` a further value that keeps the earlier commit's line on those five
+   templates, and give the GPU template the same switch, since its head node's line is pinned too. The same pull
+   request also says which value fits which head node's line, in
+   [Updating a stack launched from an earlier version](ParallelCluster/README.md#updating-a-stack-launched-from-an-earlier-version)
+   on the ParallelCluster page, and adapts `tests/test_boot_script_pins.py`.
+
+We merge such a pull request with a merge commit, never a squash or a rebase, so that the commit the lines name stays
+in the history of `main`. If you rebase the branch before the merge, its first commit gets a new SHA: move the lines
+again. `python -m pytest tests/test_boot_script_pins.py` checks this in a clone with the repository's history (outside
+a git checkout, its two history tests are skipped): every pinned line names the same commit, that commit is in the
+branch's history, and it holds every script the lines name as the branch does.
+
+
 ## Contributing benchmark results
 Benchmark results are contributions too. Twelve applications in this repository ship a recorder, and their benchmark
 launch scripts save each successful run as a small JSON record. See [apps/BENCHMARK-RECORDERS.md](apps/BENCHMARK-RECORDERS.md)

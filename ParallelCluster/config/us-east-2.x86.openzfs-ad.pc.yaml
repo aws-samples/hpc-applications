@@ -31,18 +31,23 @@ HeadNode:
       DeleteOnTermination: true
   CustomActions:
     OnNodeStart:
-      Script: https://raw.githubusercontent.com/aws-samples/hpc-applications/main/ParallelCluster/post-install/ad-certificate-setup.sh
+      Script: https://raw.githubusercontent.com/aws-samples/hpc-applications/92def0bac09a2187ade33b5720b5f036046bd77b/ParallelCluster/post-install/ad-certificate-setup.sh
       Args:
         - REPLACE_WITH_DOMAIN_CERTIFICATE_SECRET_ARN
     OnNodeConfigured:
-      Script: https://raw.githubusercontent.com/aws-samples/hpc-applications/main/ParallelCluster/post-install/post-install.headnode.sh
+      Script: https://raw.githubusercontent.com/aws-samples/hpc-applications/92def0bac09a2187ade33b5720b5f036046bd77b/ParallelCluster/post-install/post-install.headnode.sh
+  # The nodes reach no S3 bucket and no secret beyond what ParallelCluster itself needs and the
+  # domain certificate (the policy below). To let jobs read a bucket, add under each Iam: of this
+  # file (the head node and every queue)
+  #   S3Access:
+  #     - BucketName: <bucket>
+  # which gives read-only access. To let them read one secret, add to AdditionalIamPolicies the ARN
+  # of a policy that allows secretsmanager:GetSecretValue on that secret only. See
+  # "What the cluster's nodes can reach" in ParallelCluster/README.md.
   Iam:
     AdditionalIamPolicies:
       - Policy: arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
       - Policy: REPLACE_WITH_AD_CERTIFICATE_SECRET_READ_POLICY_ARN
-    S3Access:
-      - BucketName: '*'
-        EnableWriteAccess: true
   Imds:
     Secured: true
 Scheduling:
@@ -72,16 +77,13 @@ Scheduling:
         AdditionalIamPolicies:
           - Policy: arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
           - Policy: REPLACE_WITH_AD_CERTIFICATE_SECRET_READ_POLICY_ARN
-        S3Access:
-          - BucketName: '*'
-            EnableWriteAccess: true
       CustomActions:
         OnNodeStart:
-          Script: https://raw.githubusercontent.com/aws-samples/hpc-applications/main/ParallelCluster/post-install/ad-certificate-setup.sh
+          Script: https://raw.githubusercontent.com/aws-samples/hpc-applications/92def0bac09a2187ade33b5720b5f036046bd77b/ParallelCluster/post-install/ad-certificate-setup.sh
           Args:
             - REPLACE_WITH_DOMAIN_CERTIFICATE_SECRET_ARN
         OnNodeConfigured:
-          Script: https://raw.githubusercontent.com/aws-samples/hpc-applications/main/ParallelCluster/post-install/post-install.compute.sh
+          Script: https://raw.githubusercontent.com/aws-samples/hpc-applications/92def0bac09a2187ade33b5720b5f036046bd77b/ParallelCluster/post-install/post-install.compute.sh
     - Name: hpc6id
       CapacityType: ONDEMAND
       Networking:
@@ -102,16 +104,13 @@ Scheduling:
         AdditionalIamPolicies:
           - Policy: arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
           - Policy: REPLACE_WITH_AD_CERTIFICATE_SECRET_READ_POLICY_ARN
-        S3Access:
-          - BucketName: '*'
-            EnableWriteAccess: true
       CustomActions:
         OnNodeStart:
-          Script: https://raw.githubusercontent.com/aws-samples/hpc-applications/main/ParallelCluster/post-install/ad-certificate-setup.sh
+          Script: https://raw.githubusercontent.com/aws-samples/hpc-applications/92def0bac09a2187ade33b5720b5f036046bd77b/ParallelCluster/post-install/ad-certificate-setup.sh
           Args:
             - REPLACE_WITH_DOMAIN_CERTIFICATE_SECRET_ARN
         OnNodeConfigured:
-          Script: https://raw.githubusercontent.com/aws-samples/hpc-applications/main/ParallelCluster/post-install/post-install.compute.sh
+          Script: https://raw.githubusercontent.com/aws-samples/hpc-applications/92def0bac09a2187ade33b5720b5f036046bd77b/ParallelCluster/post-install/post-install.compute.sh
 SharedStorage:
   - Name: FsxLustre
     StorageType: FsxLustre

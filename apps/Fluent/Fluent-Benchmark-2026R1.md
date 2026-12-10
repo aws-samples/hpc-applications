@@ -63,7 +63,11 @@ sbatch x86/Fluent-Benchmark.2026R1.sbatch [fluent_version] [benchmark_uri]
 - `fluent_version` — Ansys version dir under `$ANSYS_ROOT/ansys_inc` (default `v261`).
 - `benchmark_uri` — `s3://bucket/<case>.tar`, a local `<case>.tar`, or leave the
   default to use a case that already ships with the install (the harness finds
-  it under `<fluent>/bench/fluent/v6/<BENCHMARK_NAME>/cas_dat`).
+  it under `<fluent>/bench/fluent/v6/<BENCHMARK_NAME>/cas_dat`). With an
+  `s3://` URI, the cluster's nodes must be allowed to read its bucket: on a
+  cluster from this repository's templates, name the bucket in
+  `NodeReadBucket1` or `NodeReadBucket2` at launch (see
+  [What the cluster's nodes can reach](../../ParallelCluster/README.md#what-the-clusters-nodes-can-reach)).
 
 Useful environment knobs (all optional):
 

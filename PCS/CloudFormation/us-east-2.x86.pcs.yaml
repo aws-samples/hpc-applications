@@ -10,6 +10,12 @@ Metadata:
           - FSx
           - ClusterSecurityGroup
           - CustomAmi
+      - Label:
+          default: Node access
+        Parameters:
+          - NodeReadBucket1
+          - NodeReadBucket2
+          - NodeReadSecretArn
     ParameterLabels:
       PrivateSubnet:
         default: 'Private Subnet:'
@@ -17,6 +23,12 @@ Metadata:
         default: 'FSx:'
       ClusterSecurityGroup:
         default: 'Security Group:'
+      NodeReadBucket1:
+        default: 'Bucket the nodes may read:'
+      NodeReadBucket2:
+        default: 'Second bucket the nodes may read:'
+      NodeReadSecretArn:
+        default: 'Secret the nodes may read (ARN):'
 Parameters:
   PrivateSubnet:
     Description: Please, enter the ID of the Private Subnet you wish to use (if you
@@ -53,6 +65,24 @@ Parameters:
     Type: String
     AllowedPattern: ^(AUTO|ami-[0-9a-f]+)$
     Default: AUTO
+  NodeReadBucket1:
+    Description: 'Optional. The name of an S3 bucket that the login node and the compute nodes may read, for example the bucket that holds an installer or a benchmark case. The nodes may list and get its objects, and cannot write to it. Leave empty for none.'
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$'
+    ConstraintDescription: 'Leave empty, or enter one S3 bucket name: 3 to 63 lowercase letters, digits, dots and hyphens, with no s3:// prefix, no path and no wildcard.'
+  NodeReadBucket2:
+    Description: 'Optional. The name of a second S3 bucket that the nodes may read, with the same read-only access. Leave empty for none.'
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$'
+    ConstraintDescription: 'Leave empty, or enter one S3 bucket name: 3 to 63 lowercase letters, digits, dots and hyphens, with no s3:// prefix, no path and no wildcard.'
+  NodeReadSecretArn:
+    Description: 'Optional. The full ARN of one AWS Secrets Manager secret that the nodes may read (secretsmanager:GetSecretValue on that secret only), for example a licence token. Leave empty for none.'
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^arn:aws[a-z-]*:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[A-Za-z0-9/_+=.@-]+-[A-Za-z0-9]{6}$'
+    ConstraintDescription: 'Leave empty, or enter the full ARN of one Secrets Manager secret, which ends with a hyphen and six characters, with no wildcard.'
 Conditions:
   CreateVpc: !Equals
     - !Ref PrivateSubnet
@@ -63,6 +93,18 @@ Conditions:
   BuildAmi: !Equals
     - !Ref CustomAmi
     - AUTO
+  HasNodeReadBucket1: !Not
+    - !Equals
+      - !Ref NodeReadBucket1
+      - ''
+  HasNodeReadBucket2: !Not
+    - !Equals
+      - !Ref NodeReadBucket2
+      - ''
+  HasNodeReadSecret: !Not
+    - !Equals
+      - !Ref NodeReadSecretArn
+      - ''
 Resources:
   HPCNetworkStack:
     Type: AWS::CloudFormation::Stack
@@ -136,7 +178,6 @@ Resources:
             Action: sts:AssumeRole
       ManagedPolicyArns:
         - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
-        - arn:aws:iam::aws:policy/SecretsManagerReadWrite
       Policies:
         - PolicyName: PCSComputeNodePolicy
           PolicyDocument:
@@ -148,14 +189,35 @@ Resources:
                 Resource: '*'
               - Effect: Allow
                 Action:
-                  - s3:GetObject
-                  - s3:PutObject
-                  - s3:ListBucket
-                Resource: '*'
-              - Effect: Allow
-                Action:
                   - fsx:DescribeFileSystems
                 Resource: '*'
+              - !If
+                - HasNodeReadBucket1
+                - Effect: Allow
+                  Action:
+                    - s3:Get*
+                    - s3:List*
+                  Resource:
+                    - !Sub 'arn:${AWS::Partition}:s3:::${NodeReadBucket1}'
+                    - !Sub 'arn:${AWS::Partition}:s3:::${NodeReadBucket1}/*'
+                - !Ref AWS::NoValue
+              - !If
+                - HasNodeReadBucket2
+                - Effect: Allow
+                  Action:
+                    - s3:Get*
+                    - s3:List*
+                  Resource:
+                    - !Sub 'arn:${AWS::Partition}:s3:::${NodeReadBucket2}'
+                    - !Sub 'arn:${AWS::Partition}:s3:::${NodeReadBucket2}/*'
+                - !Ref AWS::NoValue
+              - !If
+                - HasNodeReadSecret
+                - Effect: Allow
+                  Action:
+                    - secretsmanager:GetSecretValue
+                  Resource: !Ref NodeReadSecretArn
+                - !Ref AWS::NoValue
 
   PCSInstanceProfile:
     Type: AWS::IAM::InstanceProfile

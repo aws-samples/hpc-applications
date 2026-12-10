@@ -23,6 +23,7 @@ CFX installation is relatively easy as it is part of the ANSYS `FLUIDSTRUCTURES`
   * This is working example installation script that run unattended.
   * The first parameter is the base directory where you want to install CFX. If you pass `/fsx` then CFX will be installed under `/fsx/ansys_inc` .
   * The second parameter is the [S3](https://aws.amazon.com/pm/serv-s3/) URI pointing to installation package (tar.gz).
+  * The cluster's nodes must be allowed to read that package's bucket: on a cluster from this repository's templates, name the bucket in `NodeReadBucket1` or `NodeReadBucket2` at launch (see [What the cluster's nodes can reach](../../ParallelCluster/README.md#what-the-clusters-nodes-can-reach)).
 
 <br>
 
