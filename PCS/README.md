@@ -70,3 +70,34 @@ aws ec2 describe-instances \
 ```
 
 You will find the FSx for Lustre filesystem mounted at `/fsx` and a shared `/home` directory backed by EFS.
+
+<br>
+
+### What the cluster's nodes can reach
+A job runs on the cluster's nodes with the nodes' AWS permissions. The login node and every compute node group share one role, `PCSComputeRole`. It gives what the nodes need to join the cluster and mount its file system, Session Manager access to the nodes, and only what you name in three optional parameters, in the **Node access** group of the stack's form:
+
+- `NodeReadBucket1` and `NodeReadBucket2` (**Bucket the nodes may read** and **Second bucket the nodes may read**): the names of up to two S3 buckets the nodes may read (`s3:Get*` and `s3:List*` on each bucket and its objects). Enter a bucket's name only, such as `my-bucket`, with no `s3://` and no path.
+- `NodeReadSecretArn` (**Secret the nodes may read (ARN)**): the full ARN of one AWS Secrets Manager secret the nodes may read (`secretsmanager:GetSecretValue` on that secret), for example a licence token.
+
+Left empty, a parameter gives nothing: the nodes then read no S3 bucket and no secret. The role gives no write access to S3 and no way to change a secret. A bucket or a secret encrypted with a customer managed AWS KMS key also needs `kms:Decrypt` on that key, which the templates do not give.
+
+Session Manager access (`AmazonSSMManagedInstanceCore`, which the `LoginNodeSsmCommand` output uses) also lets a job read the account's parameters in Systems Manager Parameter Store: keep other secrets in Secrets Manager, and name the one the nodes need.
+
+#### Writing to one bucket
+No script of this repository writes to S3. To let jobs upload results to one bucket, add this statement to `PCSComputeNodePolicy`, the policy under `PCSComputeRole`, in a downloaded copy of the template that you then launch:
+
+```yaml
+            Statement:
+              # the template's statements, then:
+              - Effect: Allow
+                Action:
+                  - s3:PutObject
+                Resource: arn:aws:s3:::<bucket>/*
+```
+
+`aws s3 cp` needs only this statement, unless the bucket's default encryption is a customer managed AWS KMS key: an upload then also needs `kms:GenerateDataKey` and `kms:Decrypt` on that key. `aws s3 sync` also lists the bucket, so name the bucket in `NodeReadBucket1` or `NodeReadBucket2` as well.
+
+### Updating a stack launched from an earlier version
+A stack launched from an earlier version of these templates gives its nodes more than the jobs need: the `SecretsManagerReadWrite` policy, which lets a job read, change and delete the account's secrets and create and run CloudFormation change sets on its stacks, and `s3:GetObject`, `s3:PutObject` and `s3:ListBucket` on every bucket the account can reach. Update the stack with the current template (**Update**, **Replace existing template**, and the template's Amazon S3 URL, `https://hpc-applications-best-practice.s3.eu-west-1.amazonaws.com/<template file>`, as in the Launch links above). Keep the earlier values of its parameters, and name in the node access parameters the buckets and the secret that the jobs need.
+
+The update changes the role in place. The templates changed nothing else since 2026-04-08, so on a stack launched since then the login node and the compute nodes keep running, with the new access from then on. A stack launched before then also takes the changes made in between.

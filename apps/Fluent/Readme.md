@@ -39,6 +39,7 @@ Fluent runs on Linux and Windows. This repo ships a Linux install script:
 
 - First argument: the base directory where Fluent gets installed (e.g. `/fsx` produces `/fsx/ansys_inc`).
 - Second argument: an [S3](https://aws.amazon.com/pm/serv-s3/) URI pointing to the installation archive.
+- The cluster's nodes must be allowed to read that archive's bucket: on a cluster from this repository's templates, name the bucket in `NodeReadBucket1` or `NodeReadBucket2` at launch (see [What the cluster's nodes can reach](../../ParallelCluster/README.md#what-the-clusters-nodes-can-reach)).
 
 For multi-node runs Fluent must live on a shared filesystem. We recommend [Amazon FSx for Lustre](https://aws.amazon.com/fsx/lustre/) ([docs](https://docs.aws.amazon.com/fsx/latest/LustreGuide/what-is.html)).
 
