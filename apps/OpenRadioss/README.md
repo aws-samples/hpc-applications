@@ -12,14 +12,22 @@ OpenRadioss is a two-stage solver:
 - **starter** — a single-node, OpenMP-only pre-processor that partitions the mesh into `NSPMD` subdomains and writes the partitioned restart files
 - **engine** — the MPI + OpenMP parallel solver that advances the time integration
 
-Both stages are built from source using [OpenRadioss' upstream `build_script.sh`](https://github.com/OpenRadioss/OpenRadioss). The engine is linked against the system OpenMPI on AL2023 so EFA is used automatically at runtime.
+Both stages are built from source with OpenRadioss' own `build_script.sh`, from the repository that `OPENRADIOSS_REPO` names (see [Source and models](#source-and-models)). The engine is linked against the system OpenMPI on AL2023 so EFA is used automatically at runtime.
+
+## Source and models
+
+The scripts take the OpenRadioss source and the two benchmark models from a location you give. On 2026-12-10, the project's GitHub repository address, `https://github.com/OpenRadioss/OpenRadioss`, and the two models' download addresses on the OpenRadioss wiki answered "not found" (HTTP 404), and the wiki's Example Models page said that it could not be found.
+
+- The build scripts clone the tag `OPENRADIOSS_TAG` from `OPENRADIOSS_REPO`: a git URL, or the absolute path of a local clone, that holds the tag. It has no default. Without it, a build stops before it makes its build directory, with a message.
+- The benchmark scripts read the model's input decks from `MODEL_DIR` (by default `/fsx/openradioss/models/<model>`). When `MODEL_DIR` is empty or missing, they unpack the model's zip archive, `MODEL_ARCHIVE`, into it: an absolute path, or a URL that `curl -fL` downloads, so a download the server refuses stops the job with curl's message, before anything is unpacked. `MODEL_ARCHIVE` has no default. Without a model in `MODEL_DIR` and without `MODEL_ARCHIVE`, a benchmark stops before it makes its run directory, with a message that names both.
 
 ## x86 build
 
 A single build script targets hpc8a (Zen5) and hpc7a (Zen4) — both AMD EPYC with AVX-512 — using GCC + OpenMPI:
 
 ```bash
-sbatch x86/build_openradioss_x86.sbatch
+# OPENRADIOSS_REPO: a local clone of OpenRadioss that holds the tag, or a git URL
+OPENRADIOSS_REPO=/path/to/OpenRadioss sbatch x86/build_openradioss_x86.sbatch
 ```
 
 - Compiler: GCC 11.5 (gfortran/gcc, system)
@@ -33,7 +41,8 @@ Override in the job's environment (`VAR=value sbatch ...`):
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `OPENRADIOSS_TAG` | `latest-20260319` | Release tag from the [OpenRadioss GitHub releases](https://github.com/OpenRadioss/OpenRadioss/releases) |
+| `OPENRADIOSS_TAG` | `latest-20260319` | Release tag to build, one that `OPENRADIOSS_REPO` holds |
+| `OPENRADIOSS_REPO` | none | The OpenRadioss git repository to clone the tag from: a git URL or the absolute path of a local clone (see [Source and models](#source-and-models)) |
 | `TARGET_CPU` | `hpc8a` | `hpc8a` / `hpc7a` (AVX-512 Zen 4/5) or `generic-avx2` (portable Zen 3+) |
 | `COMPILE_CORES` | `48` | Parallel compile threads |
 
@@ -56,10 +65,10 @@ Two `OMPI_VERSION` knobs are supported:
 
 ```bash
 # Graviton3E (hpc7g.16xlarge, 64 cores) — OpenMPI 4 (the default)
-sbatch -p hpc7g --ntasks-per-node=64 Arm/build_openradioss_arm.sbatch
+OPENRADIOSS_REPO=/path/to/OpenRadioss sbatch -p hpc7g --ntasks-per-node=64 Arm/build_openradioss_arm.sbatch
 
 # Graviton4 (m8g.48xlarge, 192 cores) — OpenMPI 5 required for 192 rpn
-OMPI_VERSION=5 sbatch -p m8g --ntasks-per-node=192 Arm/build_openradioss_arm.sbatch
+OPENRADIOSS_REPO=/path/to/OpenRadioss OMPI_VERSION=5 sbatch -p m8g --ntasks-per-node=192 Arm/build_openradioss_arm.sbatch
 ```
 
 Install locations (named after the detected target + OpenMPI generation):
@@ -75,6 +84,7 @@ Override in the job's environment (`VAR=value sbatch ...`):
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `OPENRADIOSS_TAG` | `latest-20260319` | Release tag to build |
+| `OPENRADIOSS_REPO` | none | The OpenRadioss git repository to clone the tag from: a git URL or the absolute path of a local clone (see [Source and models](#source-and-models)) |
 | `OMPI_VERSION` | `4` | `4` or `5` |
 | `TARGET` | `auto` | `graviton3` or `graviton4` to override CPU auto-detection |
 | `COMPILE_CORES` | `48` | Parallel compile threads |
@@ -89,18 +99,18 @@ Both build scripts transparently patch or work around a handful of issues in the
 
 ## Benchmark
 
-Two benchmark models from the [OpenRadioss example library](https://openradioss.atlassian.net/wiki/spaces/OPENRADIOSS/pages/47546369/Example+Models) are supported via the `MODEL` environment variable:
+Two benchmark models from the OpenRadioss example library are supported via the `MODEL` environment variable:
 
 - `neon1m` — **Chrysler Neon 1M cells** crash test. ~1M elements, a short run on a single node. Good for smoke tests and per-rank tuning but saturates at 2 nodes — use Taurus for scaling studies.
 - `taurus10m` — **Ford Taurus 10M cells** front-impact crash test. ~10M elements, a much longer run. This is the model used in the scaling charts below.
 
-Both models are fetched from the OpenRadioss Atlassian wiki on first run and cached under `/fsx/openradioss/models/`.
+Each model's input decks are read from `MODEL_DIR` (by default `/fsx/openradioss/models/<model>`). The first run of a model with an empty `MODEL_DIR` unpacks the model's zip archive, `MODEL_ARCHIVE`, into it (see [Source and models](#source-and-models)). The examples below that set no `MODEL_ARCHIVE` expect the model in `MODEL_DIR` already.
 
 ### x86
 
 ```bash
-# Neon 1M on hpc8a (default)
-sbatch --nodes=1 x86/openradioss-benchmark.sbatch
+# Neon 1M on hpc8a (default); this first run unpacks the model's archive into MODEL_DIR
+MODEL_ARCHIVE=/path/to/Neon1m11_2017.zip sbatch --nodes=1 x86/openradioss-benchmark.sbatch
 
 # Taurus 10M scaling sweep on hpc8a
 for N in 1 2 4; do
@@ -145,6 +155,8 @@ All benchmark launchers:
 | `SIM_TIME` | deck default | Override `/RUN` final simulation time in seconds — see below |
 | `THREADS_PER_RANK` | `1` | OpenMP threads per MPI rank. Pure MPI (default) is fastest for both models on this hardware |
 | `BASE_DIR` | `/fsx/openradioss` | Root for run output directories |
+| `MODEL_DIR` | `/fsx/openradioss/models/<model>` | Directory that holds the model's input decks |
+| `MODEL_ARCHIVE` | none | The model's zip archive, unpacked into `MODEL_DIR` when `MODEL_DIR` is empty or missing: an absolute path, or a URL that `curl -fL` downloads (see [Source and models](#source-and-models)) |
 | `EFA_VERBOSE` | `0` | Set to `1` to add `--mca mtl_base_verbose 5 --mca pml_base_verbose 5` — useful once to confirm the EFA path, very noisy |
 
 ### Passing settings
