@@ -36,6 +36,12 @@ Mappings:
       default:
         - c7g.8xlarge
         - m7g.8xlarge
+  # Image Builder names take no dots: each Slurm version in a dashed form
+  SlurmVersions:
+    '25.11':
+      dashed: '25-11'
+    '26.05':
+      dashed: '26-05'
 
 Parameters:
   Distro:
@@ -52,6 +58,13 @@ Parameters:
       - x86
       - arm64
     Default: x86
+  SlurmVersion:
+    Description: Version of Slurm to install, the cluster's version
+    Type: String
+    Default: '26.05'
+    AllowedValues:
+      - '25.11'
+      - '26.05'
   SemanticVersion:
     Type: String
     Default: '0.0.1'
@@ -287,8 +300,10 @@ Resources:
   PcsAgentSlurmComponent:
     Type: AWS::ImageBuilder::Component
     Properties:
-      Name: !Sub 'PcsAgentSlurm-${AWS::StackName}'
-      Description: Install PCS Agent and Slurm
+      Name: !Sub
+        - 'PcsAgentSlurm-${SlurmDashed}-${AWS::StackName}'
+        - SlurmDashed: !FindInMap [SlurmVersions, !Ref SlurmVersion, dashed]
+      Description: !Sub 'Install PCS Agent and Slurm ${SlurmVersion}'
       Version: '0.0.1'
       Platform: Linux
       Data: !Sub |
@@ -314,9 +329,9 @@ Resources:
                   commands:
                     - set -e
                     - cd /tmp
-                    - curl -fsSL "https://aws-pcs-repo-${AWS::Region}.s3.${AWS::Region}.amazonaws.com/aws-pcs-slurm/aws-pcs-slurm-25.05-installer-latest.tar.gz" -o aws-pcs-slurm.tar.gz
+                    - curl -fsSL "https://aws-pcs-repo-${AWS::Region}.s3.${AWS::Region}.amazonaws.com/aws-pcs-slurm/aws-pcs-slurm-${SlurmVersion}-installer-latest.tar.gz" -o aws-pcs-slurm.tar.gz
                     - tar zxf aws-pcs-slurm.tar.gz
-                    - cd aws-pcs-slurm-25.05-installer
+                    - cd aws-pcs-slurm-${SlurmVersion}-installer
                     - ./installer.sh -y
                     - cd /tmp && rm -rf aws-pcs-slurm*
               - name: ConfigureSlurmPaths
@@ -324,10 +339,10 @@ Resources:
                 inputs:
                   commands:
                     - set -e
-                    - echo 'PATH=$PATH:/opt/aws/pcs/scheduler/slurm-25.05/bin' > /etc/profile.d/slurm.sh
-                    - echo 'MANPATH=$MANPATH:/opt/aws/pcs/scheduler/slurm-25.05/share/man' >> /etc/profile.d/slurm.sh
+                    - echo 'PATH=$PATH:/opt/aws/pcs/scheduler/slurm-${SlurmVersion}/bin' > /etc/profile.d/slurm.sh
+                    - echo 'MANPATH=$MANPATH:/opt/aws/pcs/scheduler/slurm-${SlurmVersion}/share/man' >> /etc/profile.d/slurm.sh
                     - echo 'export PATH MANPATH' >> /etc/profile.d/slurm.sh
-                    - echo '/opt/aws/pcs/scheduler/slurm-25.05/lib' > /etc/ld.so.conf.d/slurm.conf
+                    - echo '/opt/aws/pcs/scheduler/slurm-${SlurmVersion}/lib' > /etc/ld.so.conf.d/slurm.conf
                     - chmod 0644 /etc/ld.so.conf.d/slurm.conf
                     - ldconfig
 
@@ -437,7 +452,9 @@ Resources:
         - ComponentArn: !Ref IntelMpiInstaller
         - ComponentArn: !Sub 'arn:${AWS::Partition}:imagebuilder:${AWS::Region}:aws:component/reboot-test-linux/x.x.x'
       Description: PCS AMI with Intel MPI
-      Name: !Sub 'pcs-ami-intelmpi-${Distro}-${Architecture}-${AWS::StackName}'
+      Name: !Sub
+        - 'pcs-ami-intelmpi-${Distro}-${Architecture}-slurm-${SlurmDashed}-${AWS::StackName}'
+        - SlurmDashed: !FindInMap [SlurmVersions, !Ref SlurmVersion, dashed]
       ParentImage: !If
         - DistroImageStartsWithSsm
         - !Sub
@@ -473,8 +490,8 @@ Resources:
       Distributions:
         - Region: !Ref "AWS::Region"
           AmiDistributionConfiguration:
-            Name: !Sub 'pcs_ami-intelmpi-${Distro}-${Architecture} {{ imagebuilder:buildDate }}'
-            Description: PCS-compatible AMI with Intel MPI
+            Name: !Sub 'pcs_ami-intelmpi-${Distro}-${Architecture}-slurm-${SlurmVersion} {{ imagebuilder:buildDate }}'
+            Description: !Sub 'PCS-compatible AMI with Intel MPI and Slurm ${SlurmVersion}'
 
   PCSImage:
     Type: AWS::ImageBuilder::Image

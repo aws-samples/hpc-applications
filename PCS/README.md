@@ -31,6 +31,8 @@ The 1-Click deployment procedure will take care of creating everything needed fo
 
 > **_NOTE:_** When `CustomAmi` is set to `AUTO`, the template will build a custom AMI using EC2 Image Builder with Intel MPI pre-installed, in a nested stack made from [`create-pcs-image.yaml`](CloudFormation/create-pcs-image.yaml). This adds approximately 30-45 minutes to the initial stack creation time. The template gives Image Builder no subnet, so Image Builder launches its build instance in the Region's default VPC ([infrastructure settings](https://docs.aws.amazon.com/imagebuilder/latest/userguide/create-infra-config.html)): if your account has no default VPC in the Region, provide an AMI ID instead. To skip the AMI build, provide an existing AMI ID.
 
+> **_NOTE:_** The cluster runs the Slurm version of the `SlurmVersion` parameter: 26.05 by default, or 25.11 (see [Slurm versions in AWS PCS](https://docs.aws.amazon.com/pcs/latest/userguide/slurm-versions.html) for the end of support of each version). With `CustomAmi` set to `AUTO`, the AMI is built for that version. An AMI ID that you provide must hold the AWS PCS agent and that Slurm version: an [AWS PCS sample AMI](https://docs.aws.amazon.com/pcs/latest/userguide/working-with_ami_samples.html) lists the versions it holds in its description. AWS provides sample AMIs for demonstration and does not recommend them for production workloads.
+
 > **_NOTE:_** The cluster size is set to `SMALL` (up to 24 managed instances). Each compute queue supports up to 3 instances. For larger deployments, modify the `Size` and `MaxInstanceCount` values in the template.
 
 <br>
@@ -44,10 +46,11 @@ aws cloudformation deploy \
   --stack-name pcs-ami-build \
   --template-file PCS/CloudFormation/create-pcs-image.yaml \
   --capabilities CAPABILITY_NAMED_IAM CAPABILITY_AUTO_EXPAND \
-  --region us-east-2
+  --region us-east-2 \
+  --parameter-overrides SlurmVersion=26.05
 ```
 
-Once the AMI is built, retrieve its ID and pass it as the `CustomAmi` parameter when deploying the cluster template.
+Set `SlurmVersion` to the version that the cluster's `SlurmVersion` parameter will take. Once the AMI is built, retrieve its ID and pass it as the `CustomAmi` parameter when deploying the cluster template.
 
 See [PCS/ami/README.md](ami/README.md) for more details.
 

@@ -54,12 +54,12 @@ Parameters:
     AllowedPattern: ^(AUTO|fs-[0-9a-z]+)$
     Default: AUTO
   SlurmVersion:
-    Description: Version of Slurm to use
+    Description: Version of Slurm to use. With CustomAmi set to AUTO, the AMI is built for this version; an AMI ID given in CustomAmi must hold it.
     Type: String
-    Default: '25.05'
+    Default: '26.05'
     AllowedValues:
-      - '24.11'
-      - '25.05'
+      - '25.11'
+      - '26.05'
   CustomAmi:
     Description: PCS AMI ID for compute and login nodes, or "AUTO" to build one with Image Builder
     Type: String
@@ -132,6 +132,8 @@ Resources:
     Condition: BuildAmi
     Properties:
       TemplateURL: https://hpc-applications-best-practice.s3.eu-west-1.amazonaws.com/create-pcs-image.yaml
+      Parameters:
+        SlurmVersion: !Ref SlurmVersion
 
   # EFA Security Group - always created, self-referencing for EFA traffic
   EfaSecurityGroup:

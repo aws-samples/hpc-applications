@@ -9,7 +9,7 @@ All components from the [HPC-ready AMI recipe](https://github.com/aws-samples/aw
 - CloudWatch and SSM agents
 - EFA driver and libraries
 - Lustre and EFS clients
-- PCS agent and Slurm
+- PCS agent and Slurm, the version of the `SlurmVersion` parameter: 26.05 by default, or 25.11
 - Spack package manager
 
 Plus:
@@ -31,8 +31,11 @@ aws cloudformation deploy \
   --region us-east-2 \
   --parameter-overrides \
     Distro=amzn-2023 \
-    Architecture=x86
+    Architecture=x86 \
+    SlurmVersion=26.05
 ```
+
+Set `SlurmVersion` to the Slurm version of the cluster that will use the AMI.
 
 The AMI build takes approximately 30-45 minutes. Once complete, retrieve the AMI ID from the stack outputs:
 
@@ -46,4 +49,4 @@ aws cloudformation describe-stacks \
 
 ## Integration with PCS Cluster Template
 
-The PCS cluster templates (`PCS/CloudFormation/*.pcs.yaml`) can build this AMI automatically. Set the `CustomAmi` parameter to `AUTO` (the default) and the AMI will be built as a nested stack, from the copy of this template that is published with the cluster templates. Pass an existing AMI ID to skip the build.
+The PCS cluster templates (`PCS/CloudFormation/*.pcs.yaml`) can build this AMI automatically. Set the `CustomAmi` parameter to `AUTO` (the default) and the AMI will be built as a nested stack, from the copy of this template that is published with the cluster templates, for the cluster's `SlurmVersion`. Pass an existing AMI ID to skip the build.
