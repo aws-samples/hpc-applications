@@ -132,9 +132,6 @@ Resources:
     Condition: BuildAmi
     Properties:
       TemplateURL: https://hpc-applications-best-practice.s3.eu-west-1.amazonaws.com/create-pcs-image.yaml
-      Capabilities:
-        - CAPABILITY_NAMED_IAM
-        - CAPABILITY_AUTO_EXPAND
 
   # EFA Security Group - always created, self-referencing for EFA traffic
   EfaSecurityGroup:

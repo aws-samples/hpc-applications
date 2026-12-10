@@ -1,6 +1,6 @@
 # PCS HPC-Ready AMI with Intel MPI
 
-This directory contains a CloudFormation template (`create-pcs-image.yaml`) that uses [EC2 Image Builder](https://aws.amazon.com/image-builder/) to build a custom AWS PCS AMI with Intel MPI, following the best practices from the [aws-hpc-recipes](https://github.com/aws-samples/aws-hpc-recipes/tree/main/recipes/pcs/hpc_ready_ami) project.
+The CloudFormation template [`create-pcs-image.yaml`](../CloudFormation/create-pcs-image.yaml), beside the cluster templates in `PCS/CloudFormation`, uses [EC2 Image Builder](https://aws.amazon.com/image-builder/) to build a custom AWS PCS AMI with Intel MPI, following the best practices from the [aws-hpc-recipes](https://github.com/aws-samples/aws-hpc-recipes/tree/main/recipes/pcs/hpc_ready_ami) project.
 
 ## What's Installed
 
@@ -26,7 +26,7 @@ Plus:
 ```bash
 aws cloudformation deploy \
   --stack-name pcs-ami-build \
-  --template-file PCS/ami/create-pcs-image.yaml \
+  --template-file PCS/CloudFormation/create-pcs-image.yaml \
   --capabilities CAPABILITY_NAMED_IAM CAPABILITY_AUTO_EXPAND \
   --region us-east-2 \
   --parameter-overrides \
@@ -46,4 +46,4 @@ aws cloudformation describe-stacks \
 
 ## Integration with PCS Cluster Template
 
-The main PCS CloudFormation templates (`PCS/CloudFormation/*.yaml`) can build this AMI automatically. Set the `CustomAmi` parameter to `AUTO` (the default) and the AMI will be built as a nested stack. Pass an existing AMI ID to skip the build.
+The PCS cluster templates (`PCS/CloudFormation/*.pcs.yaml`) can build this AMI automatically. Set the `CustomAmi` parameter to `AUTO` (the default) and the AMI will be built as a nested stack, from the copy of this template that is published with the cluster templates. Pass an existing AMI ID to skip the build.

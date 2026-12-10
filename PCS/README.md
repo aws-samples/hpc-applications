@@ -29,7 +29,7 @@ The 1-Click deployment procedure will take care of creating everything needed fo
 
 <br>
 
-> **_NOTE:_** When `CustomAmi` is set to `AUTO`, the template will build a custom AMI using EC2 Image Builder with Intel MPI pre-installed. This adds approximately 30-45 minutes to the initial stack creation time. To skip the AMI build, provide an existing AMI ID.
+> **_NOTE:_** When `CustomAmi` is set to `AUTO`, the template will build a custom AMI using EC2 Image Builder with Intel MPI pre-installed, in a nested stack made from [`create-pcs-image.yaml`](CloudFormation/create-pcs-image.yaml). This adds approximately 30-45 minutes to the initial stack creation time. The template gives Image Builder no subnet, so Image Builder launches its build instance in the Region's default VPC ([infrastructure settings](https://docs.aws.amazon.com/imagebuilder/latest/userguide/create-infra-config.html)): if your account has no default VPC in the Region, provide an AMI ID instead. To skip the AMI build, provide an existing AMI ID.
 
 > **_NOTE:_** The cluster size is set to `SMALL` (up to 24 managed instances). Each compute queue supports up to 3 instances. For larger deployments, modify the `Size` and `MaxInstanceCount` values in the template.
 
@@ -42,7 +42,7 @@ If you prefer to build the AMI independently (recommended for faster cluster dep
 ```bash
 aws cloudformation deploy \
   --stack-name pcs-ami-build \
-  --template-file PCS/ami/create-pcs-image.yaml \
+  --template-file PCS/CloudFormation/create-pcs-image.yaml \
   --capabilities CAPABILITY_NAMED_IAM CAPABILITY_AUTO_EXPAND \
   --region us-east-2
 ```
