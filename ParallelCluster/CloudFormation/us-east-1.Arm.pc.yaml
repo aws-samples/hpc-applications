@@ -10,6 +10,12 @@ Metadata:
           - PrivateSubnet
           - FSx
           - ClusterSecurityGroup
+      - Label:
+          default: Node access
+        Parameters:
+          - NodeReadBucket1
+          - NodeReadBucket2
+          - NodeReadSecretArn
     ParameterLabels: 
       PrivateSubnet: 
         default: 'Private Subnet:'
@@ -17,6 +23,12 @@ Metadata:
         default: 'FSx:'
       ClusterSecurityGroup:
         default: 'Security Group:'
+      NodeReadBucket1:
+        default: 'Bucket the nodes may read:'
+      NodeReadBucket2:
+        default: 'Second bucket the nodes may read:'
+      NodeReadSecretArn:
+        default: 'Secret the nodes may read (ARN):'
 Parameters:
     PrivateSubnet: 
       Description: 'Please, enter the ID of the Private Subnet you wish to use (if you want to re-use an existing one), or just leave "AUTO".'
@@ -33,9 +45,31 @@ Parameters:
       Type: String
       AllowedPattern: ^(AUTO|fs-[0-9a-z]+)$
       Default : AUTO
+    NodeReadBucket1:
+      Description: 'Optional. The name of an S3 bucket that the head node and the compute nodes may read, for example the bucket that holds an installer or a benchmark case. The nodes may list and get its objects, and cannot write to it. Leave empty for none.'
+      Type: String
+      Default: ''
+      AllowedPattern: '^$|^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$'
+      ConstraintDescription: 'Leave empty, or enter one S3 bucket name: 3 to 63 lowercase letters, digits, dots and hyphens, with no s3:// prefix, no path and no wildcard.'
+    NodeReadBucket2:
+      Description: 'Optional. The name of a second S3 bucket that the nodes may read, with the same read-only access. Leave empty for none.'
+      Type: String
+      Default: ''
+      AllowedPattern: '^$|^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$'
+      ConstraintDescription: 'Leave empty, or enter one S3 bucket name: 3 to 63 lowercase letters, digits, dots and hyphens, with no s3:// prefix, no path and no wildcard.'
+    NodeReadSecretArn:
+      Description: 'Optional. The full ARN of one AWS Secrets Manager secret that the nodes may read (secretsmanager:GetSecretValue on that secret only), for example a licence token. Leave empty for none.'
+      Type: String
+      Default: ''
+      AllowedPattern: '^$|^arn:aws[a-z-]*:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[A-Za-z0-9/_+=.@-]+-[A-Za-z0-9]{6}$'
+      ConstraintDescription: 'Leave empty, or enter the full ARN of one Secrets Manager secret, which ends with a hyphen and six characters, with no wildcard.'
 Conditions:
   CreateVpc: !Equals [!Ref PrivateSubnet, AUTO]
   CreateStorage: !Equals [!Ref FSx, AUTO]
+  HasNodeReadBucket1: !Not [!Equals [!Ref NodeReadBucket1, '']]
+  HasNodeReadBucket2: !Not [!Equals [!Ref NodeReadBucket2, '']]
+  HasNodeReadBucket: !Or [!Condition HasNodeReadBucket1, !Condition HasNodeReadBucket2]
+  HasNodeReadSecret: !Not [!Equals [!Ref NodeReadSecretArn, '']]
 Resources:
   HPCNetworkStack:
     Type: AWS::CloudFormation::Stack
@@ -62,6 +96,18 @@ Resources:
               - iam:AttachRolePolicy
               - iam:DetachRolePolicy
             Resource: "*"
+  NodeReadSecretPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Condition: HasNodeReadSecret
+    Properties:
+      Description: Lets the nodes of the cluster read the one secret named in NodeReadSecretArn
+      PolicyDocument:
+        Version: 2012-10-17
+        Statement:
+          - Effect: Allow
+            Action:
+              - secretsmanager:GetSecretValue
+            Resource: !Ref NodeReadSecretArn
   PclusterClusterProvider:
     Type: AWS::CloudFormation::Stack
     Properties:
@@ -100,10 +146,12 @@ Resources:
           Iam:
             AdditionalIamPolicies:
               - Policy: arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
-              - Policy: arn:aws:iam::aws:policy/SecretsManagerReadWrite
-            S3Access:
-              - BucketName: '*'
-                EnableWriteAccess: true
+              - !If [HasNodeReadSecret, {Policy: !Ref NodeReadSecretPolicy}, !Ref AWS::NoValue]
+            S3Access: !If
+              - HasNodeReadBucket
+              - - !If [HasNodeReadBucket1, {BucketName: !Ref NodeReadBucket1}, !Ref AWS::NoValue]
+                - !If [HasNodeReadBucket2, {BucketName: !Ref NodeReadBucket2}, !Ref AWS::NoValue]
+              - !Ref AWS::NoValue
           Imds:
             Secured: True
         Scheduling:
@@ -144,10 +192,12 @@ Resources:
               Iam:
                 AdditionalIamPolicies:
                   - Policy: arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
-                  - Policy: arn:aws:iam::aws:policy/SecretsManagerReadWrite
-                S3Access:
-                  - BucketName: '*'
-                    EnableWriteAccess: true
+                  - !If [HasNodeReadSecret, {Policy: !Ref NodeReadSecretPolicy}, !Ref AWS::NoValue]
+                S3Access: !If
+                  - HasNodeReadBucket
+                  - - !If [HasNodeReadBucket1, {BucketName: !Ref NodeReadBucket1}, !Ref AWS::NoValue]
+                    - !If [HasNodeReadBucket2, {BucketName: !Ref NodeReadBucket2}, !Ref AWS::NoValue]
+                  - !Ref AWS::NoValue
               CustomActions:
                 OnNodeConfigured:
                   Script: https://raw.githubusercontent.com/aws-samples/hpc-applications/main/ParallelCluster/post-install/post-install.compute.sh

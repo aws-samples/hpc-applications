@@ -20,13 +20,16 @@ HeadNode:
   CustomActions:
     OnNodeConfigured:
       Script: s3://hpc-benchmarks-software/post-install.headnode.sh
+  # The nodes reach no S3 bucket and no secret beyond what ParallelCluster itself needs. To let
+  # jobs read a bucket, add under each Iam: of this file (the head node and every queue)
+  #   S3Access:
+  #     - BucketName: <bucket>
+  # which gives read-only access. To let them read one secret, add to AdditionalIamPolicies the ARN
+  # of a policy that allows secretsmanager:GetSecretValue on that secret only. See
+  # "What the cluster's nodes can reach" in ParallelCluster/README.md.
   Iam:
     AdditionalIamPolicies:
       - Policy: arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
-      - Policy: arn:aws:iam::aws:policy/SecretsManagerReadWrite
-    S3Access:
-      - BucketName: '*'
-        EnableWriteAccess: true
   Imds:
     Secured: True
 Scheduling:
@@ -68,10 +71,6 @@ Scheduling:
       Iam:
         AdditionalIamPolicies:
           - Policy: arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
-          - Policy: arn:aws:iam::aws:policy/SecretsManagerReadWrite
-        S3Access:
-          - BucketName: '*'
-            EnableWriteAccess: true
       CustomActions:
         OnNodeConfigured:
           Script: https://raw.githubusercontent.com/aws-samples/hpc-applications/main/ParallelCluster/post-install/post-install.compute.sh
@@ -99,10 +98,6 @@ Scheduling:
       Iam:
         AdditionalIamPolicies:
           - Policy: arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
-          - Policy: arn:aws:iam::aws:policy/SecretsManagerReadWrite
-        S3Access:
-          - BucketName: '*'
-            EnableWriteAccess: true
       CustomActions:
         OnNodeConfigured:
           Script: https://raw.githubusercontent.com/aws-samples/hpc-applications/main/ParallelCluster/post-install/post-install.compute.sh
@@ -130,10 +125,6 @@ Scheduling:
       Iam:
         AdditionalIamPolicies:
           - Policy: arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
-          - Policy: arn:aws:iam::aws:policy/SecretsManagerReadWrite
-        S3Access:
-          - BucketName: '*'
-            EnableWriteAccess: true
       CustomActions:
         OnNodeConfigured:
           Script: https://raw.githubusercontent.com/aws-samples/hpc-applications/main/ParallelCluster/post-install/post-install.compute.sh          
