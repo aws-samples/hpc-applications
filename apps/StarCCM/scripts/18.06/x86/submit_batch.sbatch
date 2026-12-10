@@ -48,7 +48,9 @@ export I_MPI_OFI_PROVIDER=efa         # Use EFA provider
 export I_MPI_MULTIRAIL=1              # Enable multi-NIC (hpc7a has 2 ENIs)
 export FI_EFA_FORK_SAFE=1             # Required for EFA with fork()
 
-SIM_BASENAME=$(basename ${SIM_FILE})
+# STAR-CCM+ gets the sim file's path as -s gives it (a relative path is read from the submit
+# directory, where the job starts). Its output goes to <sim name>.log in the submit directory.
+SIM_BASENAME=$(basename "${SIM_FILE}")
 # PoD key: -l, else $PODLIC. STAR-CCM+ gets it in LM_PROJECT, the variable its launcher sets from
 # -podkey, so the key is not on STAR-CCM+'s command line, which STAR-CCM+ writes into its log (and
 # -benchmark into its XML and HTML reports).
@@ -89,7 +91,7 @@ _rec_t0="$(date +%s)"
     -xsystemlibfabric -ldlibpath /opt/amazon/efa/lib64 \
     -fabric OFI \
     -batch ${BATCH_CMD} \
-    ${SIM_BASENAME} > "${SIM_BASENAME%.*}.log" 2>&1
+    "${SIM_FILE}" > "${SIM_BASENAME%.*}.log" 2>&1
 _rec_rc=$?
 
 echo "Finish: $(date)"

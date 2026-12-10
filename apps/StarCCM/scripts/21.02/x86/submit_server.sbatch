@@ -42,7 +42,9 @@ export FI_EFA_FORK_SAFE=1
 # Ensure Slurm tools are in PATH
 export PATH=/opt/slurm/bin:$PATH
 
-SIM_BASENAME=$(basename ${SIM_FILE})
+# STAR-CCM+ gets the sim file's path as -s gives it (a relative path is read from the submit
+# directory, where the job starts). Its output goes to <sim name>.log in the submit directory.
+SIM_BASENAME=$(basename "${SIM_FILE}")
 # PoD key: -l, else $PODLIC, else the AWS Systems Manager Parameter Store parameter
 # that PODLIC_SSM_PARAMETER names (read now, when the job starts). STAR-CCM+ gets it in
 # LM_PROJECT, the variable its launcher sets from -podkey, so the key is not on
@@ -113,6 +115,9 @@ echo "Start: $(date)"
     -xsystemlibfabric -ldlibpath /opt/amazon/efa/lib64 \
     -fabric OFI \
     -server \
-    ${SIM_BASENAME} > "${SIM_BASENAME%.*}.log" 2>&1
+    "${SIM_FILE}" > "${SIM_BASENAME%.*}.log" 2>&1
+_rc=$?
 
 echo "Finish: $(date)"
+# The job ends with STAR-CCM+'s own status, so a server that fails shows as a failed job.
+exit "${_rc}"
