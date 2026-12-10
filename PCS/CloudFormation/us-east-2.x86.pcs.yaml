@@ -301,7 +301,7 @@ Resources:
                 - !GetAtt HPCNetworkStack.Outputs.localSG
                 - !Ref ClusterSecurityGroup
               - !Ref EfaSecurityGroup
-          - DeviceIndex: 1
+          - DeviceIndex: 0
             NetworkCardIndex: 1
             InterfaceType: efa
             Groups:
