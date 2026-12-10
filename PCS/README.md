@@ -77,14 +77,15 @@ You will find the FSx for Lustre filesystem mounted at `/fsx` and a shared `/hom
 <br>
 
 ### What the cluster's nodes can reach
-A job runs on the cluster's nodes with the nodes' AWS permissions. The login node and every compute node group share one role, `PCSComputeRole`. It gives what the nodes need to join the cluster and mount its file system, Session Manager access to the nodes, and only what you name in three optional parameters, in the **Node access** group of the stack's form:
+A job runs on the cluster's nodes with the nodes' AWS permissions. The login node and every compute node group share one role, `PCSComputeRole`. It gives what the nodes need to join the cluster and mount its file system, Session Manager access to the nodes, and only what you name in four optional parameters, in the **Node access** group of the stack's form:
 
 - `NodeReadBucket1` and `NodeReadBucket2` (**Bucket the nodes may read** and **Second bucket the nodes may read**): the names of up to two S3 buckets the nodes may read (`s3:Get*` and `s3:List*` on each bucket and its objects). Enter a bucket's name only, such as `my-bucket`, with no `s3://` and no path.
 - `NodeReadSecretArn` (**Secret the nodes may read (ARN)**): the full ARN of one AWS Secrets Manager secret the nodes may read (`secretsmanager:GetSecretValue` on that secret), for example a licence token.
+- `NodeReadParameterName` (**Parameter Store parameter the nodes may read**): the full name of one AWS Systems Manager Parameter Store parameter the nodes may read (`ssm:GetParameter` on that parameter), for example a licence key. Enter the whole name, starting with `/`, such as `/my-app/licence-key`, with no wildcard.
 
-Left empty, a parameter gives nothing: the nodes then read no S3 bucket and no secret. The role gives no write access to S3 and no way to change a secret. A bucket or a secret encrypted with a customer managed AWS KMS key also needs `kms:Decrypt` on that key, which the templates do not give.
+Left empty, a parameter gives nothing: the nodes then read no S3 bucket, no secret and no Parameter Store parameter. The role gives no write access to S3 and no way to change a secret or a parameter. A bucket, a secret or a SecureString parameter encrypted with a customer managed AWS KMS key also needs `kms:Decrypt` on that key, which the templates do not give.
 
-Session Manager access (`AmazonSSMManagedInstanceCore`, which the `LoginNodeSsmCommand` output uses) also lets a job read the account's parameters in Systems Manager Parameter Store: keep other secrets in Secrets Manager, and name the one the nodes need.
+Session Manager access (AWS's managed policy `AmazonSSMManagedEC2InstanceDefaultPolicy`, which the `LoginNodeSsmCommand` output uses) gives the nodes what Systems Manager needs to manage them, such as Session Manager sessions and Run Command, and no read of Parameter Store parameters. On a stack launched from an earlier version of these templates, the nodes have `AmazonSSMManagedInstanceCore` instead, which also lets a job read the account's parameters in Systems Manager Parameter Store: [Updating a stack launched from an earlier version](#updating-a-stack-launched-from-an-earlier-version) says how to give them the current access.
 
 #### Writing to one bucket
 No script of this repository writes to S3. To let jobs upload results to one bucket, add this statement to `PCSComputeNodePolicy`, the policy under `PCSComputeRole`, in a downloaded copy of the template that you then launch:

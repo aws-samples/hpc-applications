@@ -16,6 +16,7 @@ Metadata:
           - NodeReadBucket1
           - NodeReadBucket2
           - NodeReadSecretArn
+          - NodeReadParameterName
     ParameterLabels:
       PrivateSubnet:
         default: 'Private Subnet:'
@@ -29,6 +30,8 @@ Metadata:
         default: 'Second bucket the nodes may read:'
       NodeReadSecretArn:
         default: 'Secret the nodes may read (ARN):'
+      NodeReadParameterName:
+        default: 'Parameter Store parameter the nodes may read:'
 Parameters:
   PrivateSubnet:
     Description: Please, enter the ID of the Private Subnet you wish to use (if you
@@ -83,6 +86,12 @@ Parameters:
     Default: ''
     AllowedPattern: '^$|^arn:aws[a-z-]*:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[A-Za-z0-9/_+=.@-]+-[A-Za-z0-9]{6}$'
     ConstraintDescription: 'Leave empty, or enter the full ARN of one Secrets Manager secret, which ends with a hyphen and six characters, with no wildcard.'
+  NodeReadParameterName:
+    Description: 'Optional. The full name of one AWS Systems Manager Parameter Store parameter that the nodes may read (ssm:GetParameter on that parameter only), for example a licence key stored as a SecureString. Leave empty for none.'
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^/[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$'
+    ConstraintDescription: 'Leave empty, or enter the full name of one Parameter Store parameter, which starts with a slash, such as /my-app/licence-key, with no wildcard.'
 Conditions:
   CreateVpc: !Equals
     - !Ref PrivateSubnet
@@ -104,6 +113,10 @@ Conditions:
   HasNodeReadSecret: !Not
     - !Equals
       - !Ref NodeReadSecretArn
+      - ''
+  HasNodeReadParameter: !Not
+    - !Equals
+      - !Ref NodeReadParameterName
       - ''
 Resources:
   HPCNetworkStack:
@@ -176,7 +189,7 @@ Resources:
               Service: ec2.amazonaws.com
             Action: sts:AssumeRole
       ManagedPolicyArns:
-        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+        - arn:aws:iam::aws:policy/AmazonSSMManagedEC2InstanceDefaultPolicy
       Policies:
         - PolicyName: PCSComputeNodePolicy
           PolicyDocument:
@@ -216,6 +229,13 @@ Resources:
                   Action:
                     - secretsmanager:GetSecretValue
                   Resource: !Ref NodeReadSecretArn
+                - !Ref AWS::NoValue
+              - !If
+                - HasNodeReadParameter
+                - Effect: Allow
+                  Action:
+                    - ssm:GetParameter
+                  Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${NodeReadParameterName}'
                 - !Ref AWS::NoValue
 
   PCSInstanceProfile:

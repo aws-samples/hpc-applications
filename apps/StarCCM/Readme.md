@@ -62,7 +62,7 @@ read -rs PODKEY && printf %s "$PODKEY" | aws ssm put-parameter --name /starccm/p
 PODLIC_SSM_PARAMETER=/starccm/pod-key sbatch submit_batch.sbatch -v 21.04.007 -s /fsx/simulations/model.sim
 ```
 
-The nodes' instance role then needs `ssm:GetParameter` on that parameter (and `kms:Decrypt` for a customer-managed key). Avoid `-l <key>` on shared clusters, since Slurm keeps a job's arguments in its job record (`scontrol show job`), and avoid plaintext copies of the key such as `~/.bashrc`.
+The nodes' instance role then needs `ssm:GetParameter` on that parameter (and `kms:Decrypt` for a customer-managed key): on a cluster from this repository's templates, name the parameter in `NodeReadParameterName` at launch (see [What the cluster's nodes can reach](../../ParallelCluster/README.md#what-the-clusters-nodes-can-reach)). Avoid `-l <key>` on shared clusters, since Slurm keeps a job's arguments in its job record (`scontrol show job`), and avoid plaintext copies of the key such as `~/.bashrc`.
 
 If running a license server on AWS, consider the following:
 
