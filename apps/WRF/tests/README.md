@@ -53,13 +53,15 @@ with a fixed and an adaptive time step. It also runs this suite.
 
 `test-sbatch-e2e.sh` runs **every benchmark script itself**
 (`x86/wrf-benchmark*.sbatch` and `Arm/wrf-benchmark.sbatch`), with `curl`, `lscpu`,
-`scontrol`, `srun`, `mpirun`, `sudo`, `aws` and `wrf.exe` replaced by stubs, so
-the assembled script really executes. The stubs touch nothing on the host: the
-cache drops and THP settings are swallowed, and the `aws` stub refuses every
-call. The `wrf.exe` stub leaves a fixture as `rsl.error.0000`, and the output
-files its log says WRF wrote, under the names WRF writes (with an `_` for each
-`:` when the run's `namelist.input` sets `io_form_history = 11`), or none,
-empty ones, or no restart file, as a case asks. For each script it asserts:
+`scontrol`, `srun`, `mpirun`, `sudo`, `sync`, `aws` and `wrf.exe` replaced by
+stubs, so the assembled script really executes. The stubs touch nothing on the
+host: the cache drops and THP settings are swallowed (or, in the cases of that
+step, run once per task with the `sudo` and `sync` stubs, which write nothing),
+and the `aws` stub refuses every call. The `wrf.exe` stub leaves a fixture as
+`rsl.error.0000`, and the output files its log says WRF wrote, under the names
+WRF writes (with an `_` for each `:` when the run's `namelist.input` sets
+`io_form_history = 11`), or none, empty ones, or no restart file, as a case
+asks. For each script it asserts:
 
   * on `hpc8a.96xlarge` and `hpc7a.96xlarge` the x86 scripts run each of the
     eight supported ranks per node, 24 to 192, and stop 25, 32, 64, 100 and
@@ -141,7 +143,12 @@ empty ones, or no restart file, as a case asks. For each script it asserts:
     library (a run submitted from the script's directory, from `apps/WRF` or
     from the repository root is recorded), `WRF_RUN_CHECK_LIB` takes
     precedence, and without it nothing is recorded and a NOTE says how to point
-    at it.
+    at it;
+  * the cache drop and THP step starts one task per node (`mpirun -np 2`, or
+    `srun --ntasks=2 --ntasks-per-node=1` in a job whose `SLURM_NTASKS` is 8)
+    and gives `sudo` `-n`: when `sudo` refuses, as it does for a user with no
+    rule for the command, the job runs WRF, is recorded and prints one NOTE;
+    with passwordless `sudo` each node gets both settings, and no NOTE.
 
 `test-run-check.sh` tests `lib/wrf-run-check.sh`, the check the benchmark
 scripts run before they record a run, on run directories it writes itself. A

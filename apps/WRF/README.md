@@ -154,7 +154,7 @@ The launcher:
 - Sets `OMP_NUM_THREADS=1` (pure MPI, one rank per core): the `dm+sm` WRF binary runs without OpenMP threads, as in the Graviton results below
 - Starts the ranks over SSH (`--mca plm_rsh_agent ssh`, with a hostfile of the job's nodes) rather than through Slurm/prterun, as the Fluent Arm launcher does
 - Uses `pml cm + mtl ofi` (zero-copy EFA fast path)
-- Drops page caches and enables transparent huge pages before the run
+- Drops page caches and enables transparent huge pages before the run, with passwordless sudo; without it the run goes on without them, and the job log says so
 
 > **Note:** For `hpc7g` (Graviton3E) the launcher leaves the binding of the ranks to OpenMPI's default policy (no `--bind-to core`), and it does the same on Graviton4.
 
@@ -162,7 +162,7 @@ All benchmark scripts (x86 and Arm):
 
 - Use EFA for inter-node communication
 - Create a unique run directory under `/fsx/wrf/Run/`
-- Drop page caches and enable transparent huge pages
+- Drop page caches and enable transparent huge pages, with passwordless sudo; without it the run goes on without them, and the job log says so
 - Wait, right before WRF starts, while systemd-logind closes a login session that an `--export` list opened ([`lib/wrf-logind-wait.sh`](lib/wrf-logind-wait.sh); see [Passing settings](#passing-settings))
 - Give the recorder what makes runs comparable, read from the run directory ([`lib/wrf-run-info.sh`](lib/wrf-run-info.sh)): the grid size (domain 1's `e_we × e_sn × e_vert`, in millions), the simulated minutes and the history output's `io_form` from `namelist.input`, and the number of time steps from `rsl.error.0000`; a value they do not give is left out
 - Report the total WRF time (the wall time of `mpirun`) and the average, median and steady time per timestep (from `rsl.error.0000`; see [Key Metrics](#key-metrics))
