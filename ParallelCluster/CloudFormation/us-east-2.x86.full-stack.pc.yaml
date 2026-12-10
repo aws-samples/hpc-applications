@@ -26,6 +26,10 @@ Metadata:
           - NodeReadBucket1
           - NodeReadBucket2
           - NodeReadSecretArn
+      - Label:
+          default: Update of an earlier stack
+        Parameters:
+          - EarlierStackUpdate
     ParameterLabels:
       DomainName:
         default: 'AD Domain Name:'
@@ -47,6 +51,8 @@ Metadata:
         default: 'Second bucket the nodes may read:'
       NodeReadSecretArn:
         default: 'Secret the nodes may read (ARN):'
+      EarlierStackUpdate:
+        default: 'Stack launched from an earlier version:'
 
 Parameters:
   DomainName:
@@ -104,12 +110,18 @@ Parameters:
     Default: ''
     AllowedPattern: '^$|^arn:aws[a-z-]*:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[A-Za-z0-9/_+=.@-]+-[A-Za-z0-9]{6}$'
     ConstraintDescription: 'Leave empty, or enter the full ARN of one Secrets Manager secret, which ends with a hyphen and six characters, with no wildcard.'
+  EarlierStackUpdate:
+    Description: 'Leave "no" for a new cluster. Choose "yes" only to update a stack launched from an earlier version of this template, whose head node fetched its boot script from the main branch of the repository: ParallelCluster cannot change the boot script of a head node, which ran it once at launch. Keep "yes" in every later update of that stack.'
+    Type: String
+    AllowedValues: ['no', 'yes']
+    Default: 'no'
 
 Conditions:
   HasNodeReadBucket1: !Not [!Equals [!Ref NodeReadBucket1, '']]
   HasNodeReadBucket2: !Not [!Equals [!Ref NodeReadBucket2, '']]
   HasNodeReadBucket: !Or [!Condition HasNodeReadBucket1, !Condition HasNodeReadBucket2]
   HasNodeReadSecret: !Not [!Equals [!Ref NodeReadSecretArn, '']]
+  KeepEarlierHeadNodeScript: !Equals [!Ref EarlierStackUpdate, 'yes']
 
 Resources:
 
@@ -253,7 +265,10 @@ Resources:
               DeleteOnTermination: true
           CustomActions:
             OnNodeStart:
-              Script: https://raw.githubusercontent.com/aws-samples/hpc-applications/main/ParallelCluster/post-install/ad-certificate-setup.sh
+              Script: !If
+                - KeepEarlierHeadNodeScript
+                - https://raw.githubusercontent.com/aws-samples/hpc-applications/main/ParallelCluster/post-install/ad-certificate-setup.sh
+                - https://raw.githubusercontent.com/aws-samples/hpc-applications/92def0bac09a2187ade33b5720b5f036046bd77b/ParallelCluster/post-install/ad-certificate-setup.sh
               Args:
                 - !GetAtt HPCActiveDirectoryStack.Outputs.DomainCertificateSecretArn
           Iam:
@@ -303,7 +318,7 @@ Resources:
                   - !Ref AWS::NoValue
               CustomActions:
                 OnNodeStart:
-                  Script: https://raw.githubusercontent.com/aws-samples/hpc-applications/main/ParallelCluster/post-install/ad-certificate-setup.sh
+                  Script: https://raw.githubusercontent.com/aws-samples/hpc-applications/92def0bac09a2187ade33b5720b5f036046bd77b/ParallelCluster/post-install/ad-certificate-setup.sh
                   Args:
                     - !GetAtt HPCActiveDirectoryStack.Outputs.DomainCertificateSecretArn
             - Name: hpc6id
@@ -334,7 +349,7 @@ Resources:
                   - !Ref AWS::NoValue
               CustomActions:
                 OnNodeStart:
-                  Script: https://raw.githubusercontent.com/aws-samples/hpc-applications/main/ParallelCluster/post-install/ad-certificate-setup.sh
+                  Script: https://raw.githubusercontent.com/aws-samples/hpc-applications/92def0bac09a2187ade33b5720b5f036046bd77b/ParallelCluster/post-install/ad-certificate-setup.sh
                   Args:
                     - !GetAtt HPCActiveDirectoryStack.Outputs.DomainCertificateSecretArn
         SharedStorage:

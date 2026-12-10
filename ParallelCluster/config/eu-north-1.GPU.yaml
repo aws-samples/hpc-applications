@@ -19,7 +19,7 @@ HeadNode:
       DeleteOnTermination: true
   CustomActions:
     OnNodeConfigured:
-      Script: s3://hpc-benchmarks-software/post-install.headnode.sh
+      Script: https://raw.githubusercontent.com/aws-samples/hpc-applications/92def0bac09a2187ade33b5720b5f036046bd77b/ParallelCluster/post-install/post-install.headnode.sh
   # The nodes reach no S3 bucket and no secret beyond what ParallelCluster itself needs. To let
   # jobs read a bucket, add under each Iam: of this file (the head node and every queue)
   #   S3Access:
@@ -73,7 +73,7 @@ Scheduling:
           - Policy: arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
       CustomActions:
         OnNodeConfigured:
-          Script: https://raw.githubusercontent.com/aws-samples/hpc-applications/main/ParallelCluster/post-install/post-install.compute.sh
+          Script: https://raw.githubusercontent.com/aws-samples/hpc-applications/92def0bac09a2187ade33b5720b5f036046bd77b/ParallelCluster/post-install/post-install.compute.sh
     - Name: p5
       CapacityType: ONDEMAND
       Networking:
@@ -100,7 +100,7 @@ Scheduling:
           - Policy: arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
       CustomActions:
         OnNodeConfigured:
-          Script: https://raw.githubusercontent.com/aws-samples/hpc-applications/main/ParallelCluster/post-install/post-install.compute.sh
+          Script: https://raw.githubusercontent.com/aws-samples/hpc-applications/92def0bac09a2187ade33b5720b5f036046bd77b/ParallelCluster/post-install/post-install.compute.sh
     - Name: p5-spot
       CapacityType: SPOT
       Networking:
@@ -127,7 +127,7 @@ Scheduling:
           - Policy: arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
       CustomActions:
         OnNodeConfigured:
-          Script: https://raw.githubusercontent.com/aws-samples/hpc-applications/main/ParallelCluster/post-install/post-install.compute.sh          
+          Script: https://raw.githubusercontent.com/aws-samples/hpc-applications/92def0bac09a2187ade33b5720b5f036046bd77b/ParallelCluster/post-install/post-install.compute.sh
 SharedStorage:
   - Name: FsxLustre
     StorageType: FsxLustre
