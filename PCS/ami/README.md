@@ -35,7 +35,7 @@ aws cloudformation deploy \
     SlurmVersion=26.05
 ```
 
-Set `SlurmVersion` to the Slurm version of the cluster that will use the AMI.
+Set `SlurmVersion` to the Slurm version of the cluster that will use the AMI. Image Builder launches the build's instance in the Region's default VPC, as it does when a cluster template builds the AMI (`CustomAmi` set to `AUTO`).
 
 The AMI build takes approximately 30-45 minutes. Once complete, retrieve the AMI ID from the stack outputs:
 

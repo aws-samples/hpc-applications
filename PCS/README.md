@@ -50,7 +50,7 @@ aws cloudformation deploy \
   --parameter-overrides SlurmVersion=26.05
 ```
 
-Set `SlurmVersion` to the version that the cluster's `SlurmVersion` parameter will take. Once the AMI is built, retrieve its ID and pass it as the `CustomAmi` parameter when deploying the cluster template.
+Set `SlurmVersion` to the version that the cluster's `SlurmVersion` parameter will take. As with `AUTO`, Image Builder launches the build's instance in the Region's default VPC. Once the AMI is built, retrieve its ID and pass it as the `CustomAmi` parameter when deploying the cluster template.
 
 See [PCS/ami/README.md](ami/README.md) for more details.
 
