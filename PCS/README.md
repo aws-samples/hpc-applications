@@ -81,7 +81,7 @@ A job runs on the cluster's nodes with the nodes' AWS permissions. The login nod
 
 - `NodeReadBucket1` and `NodeReadBucket2` (**Bucket the nodes may read** and **Second bucket the nodes may read**): the names of up to two S3 buckets the nodes may read (`s3:Get*` and `s3:List*` on each bucket and its objects). Enter a bucket's name only, such as `my-bucket`, with no `s3://` and no path.
 - `NodeReadSecretArn` (**Secret the nodes may read (ARN)**): the full ARN of one AWS Secrets Manager secret the nodes may read (`secretsmanager:GetSecretValue` on that secret), for example a licence token.
-- `NodeReadParameterName` (**Parameter Store parameter the nodes may read**): the full name of one AWS Systems Manager Parameter Store parameter the nodes may read (`ssm:GetParameter` on that parameter), for example a licence key. Enter the whole name, starting with `/`, such as `/my-app/licence-key`, with no wildcard.
+- `NodeReadParameterName` (**Parameter Store parameter the nodes may read**): the full name of one AWS Systems Manager Parameter Store parameter in the stack's Region that the nodes may read (`ssm:GetParameter` on that parameter), for example a licence key. Enter the whole name, starting with `/`, such as `/my-app/licence-key`, with no wildcard.
 
 Left empty, a parameter gives nothing: the nodes then read no S3 bucket, no secret and no Parameter Store parameter. The role gives no write access to S3 and no way to change a secret or a parameter. A bucket, a secret or a SecureString parameter encrypted with a customer managed AWS KMS key also needs `kms:Decrypt` on that key, which the templates do not give.
 

@@ -75,7 +75,7 @@ Parameters:
     AllowedPattern: '^$|^arn:aws[a-z-]*:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[A-Za-z0-9/_+=.@-]+-[A-Za-z0-9]{6}$'
     ConstraintDescription: 'Leave empty, or enter the full ARN of one Secrets Manager secret, which ends with a hyphen and six characters, with no wildcard.'
   NodeReadParameterName:
-    Description: 'Optional. The full name of one AWS Systems Manager Parameter Store parameter that the nodes may read (ssm:GetParameter on that parameter only), for example a licence key stored as a SecureString. Leave empty for none.'
+    Description: 'Optional. The full name of one AWS Systems Manager Parameter Store parameter in the stack''s Region, starting with /, that the nodes may read (ssm:GetParameter on that parameter only), for example a licence key stored as a SecureString. Leave empty for none.'
     Type: String
     Default: ''
     AllowedPattern: '^$|^/[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$'
