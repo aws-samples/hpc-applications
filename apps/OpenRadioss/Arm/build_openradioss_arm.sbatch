@@ -19,6 +19,9 @@
 # Override in the job's environment (VAR=value sbatch ...) rather than in an
 # sbatch --export list (apps/OpenRadioss/README.md, "Passing settings"):
 #   OPENRADIOSS_TAG       release tag (default: latest-20260319)
+#   OPENRADIOSS_REPO      the OpenRadioss git repository to clone the tag from: a git URL
+#                         or the absolute path of a local clone (no default; see
+#                         apps/OpenRadioss/README.md, "Source and models")
 #   OMPI_VERSION          4 (default, /opt/amazon/openmpi)
 #                          or 5 (/opt/amazon/openmpi5) — recommended for
 #                          Graviton4 running >128 ranks/node
@@ -38,10 +41,21 @@
 set -euo pipefail
 
 OPENRADIOSS_TAG="${OPENRADIOSS_TAG:-latest-20260319}"
+OPENRADIOSS_REPO="${OPENRADIOSS_REPO:-}"
 OMPI_VERSION="${OMPI_VERSION:-4}"
 BASE_DIR="${BASE_DIR:-/fsx/openradioss}"
 TARGET="${TARGET:-auto}"
 COMPILE_CORES="${COMPILE_CORES:-48}"
+
+# The source to build: OPENRADIOSS_REPO, a git URL or the absolute path of a local
+# clone that holds the tag. It has no default: OpenRadioss's GitHub address answered
+# "not found" on 2026-12-10 (apps/OpenRadioss/README.md, "Source and models").
+if [ -z "${OPENRADIOSS_REPO}" ]; then
+    echo "ERROR: set OPENRADIOSS_REPO to a git URL or the absolute path of a local clone of OpenRadioss" \
+         "that holds the tag ${OPENRADIOSS_TAG}. The project's GitHub address answered \"not found\" on" \
+         "2026-12-10; see apps/OpenRadioss/README.md, \"Source and models\"." >&2
+    exit 1
+fi
 
 # ---------------------------------------------------------------------------
 # Detect Graviton generation from /proc/cpuinfo CPU-part field.
@@ -142,8 +156,7 @@ echo "OpenMPI libdir:  ${OMPI_LIB}"
 cd "${BUILD_DIR}"
 if [ ! -d OpenRadioss/.git ]; then
     echo "=== Cloning OpenRadioss @ ${OPENRADIOSS_TAG} ==="
-    git clone --depth=1 --branch "${OPENRADIOSS_TAG}" \
-        https://github.com/OpenRadioss/OpenRadioss.git OpenRadioss
+    git clone --depth=1 --branch "${OPENRADIOSS_TAG}" "${OPENRADIOSS_REPO}" OpenRadioss
 else
     echo "=== Re-using existing checkout in $(pwd)/OpenRadioss ==="
     (cd OpenRadioss && git reset --hard HEAD && git clean -fdx) || true

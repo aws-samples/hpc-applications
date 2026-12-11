@@ -148,8 +148,12 @@ cat hostfile
 # System prep
 # ---------------------------------------------------------------------------
 echo "=== Drop caches and enable THP ==="
-mpirun -np $SLURM_JOB_NUM_NODES --map-by ppr:1:node --hostfile hostfile $MPI_FLAGS /bin/bash -c "sync && echo 3 | sudo tee /proc/sys/vm/drop_caches"
-mpirun -np $SLURM_JOB_NUM_NODES --map-by ppr:1:node --hostfile hostfile $MPI_FLAGS /bin/bash -c "echo always | sudo tee /sys/kernel/mm/transparent_hugepage/enabled"
+# Once per node, with passwordless sudo (sudo -n never waits for a password). Without it the
+# run goes on without these two settings, and the NOTE below says so.
+mpirun -np $SLURM_JOB_NUM_NODES --map-by ppr:1:node --hostfile hostfile $MPI_FLAGS /bin/bash -c \
+    "sync && echo 3 | sudo -n tee /proc/sys/vm/drop_caches >/dev/null && \
+     echo always | sudo -n tee /sys/kernel/mm/transparent_hugepage/enabled >/dev/null" \
+    || echo "NOTE: could not drop the page cache or enable transparent huge pages (this needs passwordless sudo); the run goes on without them." >&2
 
 ulimit -s unlimited
 

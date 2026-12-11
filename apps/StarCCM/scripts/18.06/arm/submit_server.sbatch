@@ -38,7 +38,9 @@ export FI_PROVIDER=efa
 export FI_EFA_USE_DEVICE_RDMA=1
 export OMPI_MCA_btl="^openib"
 
-SIM_BASENAME=$(basename ${SIM_FILE})
+# STAR-CCM+ gets the sim file's path as -s gives it (a relative path is read from the submit
+# directory, where the job starts). Its output goes to <sim name>.log in the submit directory.
+SIM_BASENAME=$(basename "${SIM_FILE}")
 # PoD key: -l, else $PODLIC. STAR-CCM+ gets it in LM_PROJECT, the variable its launcher sets from
 # -podkey, so the key is not on STAR-CCM+'s command line, which STAR-CCM+ writes into its log (and
 # -benchmark into its XML and HTML reports).
@@ -77,6 +79,9 @@ echo "Start: $(date)"
     ${LICENSEOPTS} \
     -mpi openmpi4 \
     -server \
-    ${SIM_BASENAME} > "${SIM_BASENAME%.*}.log" 2>&1
+    "${SIM_FILE}" > "${SIM_BASENAME%.*}.log" 2>&1
+_rc=$?
 
 echo "Finish: $(date)"
+# The job ends with STAR-CCM+'s own status, so a server that fails shows as a failed job.
+exit "${_rc}"

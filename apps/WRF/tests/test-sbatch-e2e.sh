@@ -10,7 +10,9 @@
 # No Slurm, no EC2, no WRF, no MPI, no AWS credentials, no network. The stubs
 # never run a command on the host: the cache drops and THP settings the scripts
 # launch through srun and mpirun are swallowed, sudo does nothing, and an aws
-# stub refuses every call.
+# stub refuses every call. With STUB_NODE_PREP=run, srun and mpirun run that
+# step instead, once per task, with stand-ins for sudo (STUB_SUDO) and sync that
+# write nothing.
 #
 #   ./tests/test-sbatch-e2e.sh
 # =============================================================================
@@ -123,27 +125,65 @@ EOF
 
 cat > "${STUBS}/bin/srun" <<'EOF'
 #!/bin/bash
-# The scripts only srun the cache drop and THP setting: swallow them.
+# The scripts only srun the cache drop and THP setting: swallow them, unless
+# STUB_NODE_PREP=run (node-prep.sh).
+[ "${STUB_NODE_PREP:-}" = run ] && exec bash "$(dirname "$0")/../node-prep.sh" srun "$@"
 exit 0
 EOF
 
 cat > "${STUBS}/bin/mpirun" <<'EOF'
 #!/bin/bash
 # Only the solve runs: exec wrf.exe when it is among the arguments. Every other
-# launch (the cache drop, THP) is swallowed.
+# launch (the cache drop, THP) is swallowed, unless STUB_NODE_PREP=run
+# (node-prep.sh).
 for a in "$@"; do
   case "$a" in
     --version) echo "mpirun (Open MPI) 5.0.9"; exit 0;;
     */wrf.exe) exec "$a";;
   esac
 done
+[ "${STUB_NODE_PREP:-}" = run ] && exec bash "$(dirname "$0")/../node-prep.sh" mpirun "$@"
 exit 0
+EOF
+
+# node-prep.sh <launcher> <its arguments>, for STUB_NODE_PREP=run: a
+# "bash -c <command>" launch, the cache drop and THP step, runs <command> once
+# per task (-np, -n or --ntasks of them, else SLURM_NTASKS, as srun takes it in
+# a batch job), and fails if one of them fails. Each such launch is logged
+# (launcher, tasks, arguments) to NODE_PREP_LOG; any other launch is swallowed.
+cat > "${STUBS}/node-prep.sh" <<'EOF'
+launcher="$1"; shift
+args=("$@"); tasks=""; cmd=""
+for ((i = 0; i < ${#args[@]}; i++)); do
+  case "${args[i]}" in
+    -np|-n|--ntasks) tasks="${args[i+1]:-}" ;;
+    --ntasks=*) tasks="${args[i]#--ntasks=}" ;;
+    bash|/bin/bash) if [ "${args[i+1]:-}" = -c ]; then cmd="${args[i+2]:-}"; break; fi ;;
+  esac
+done
+[ -n "${cmd}" ] || exit 0
+tasks="${tasks:-${SLURM_NTASKS:-1}}"
+printf '%s\t%s\t%s\n' "${launcher}" "${tasks}" "$*" >> "${NODE_PREP_LOG}"
+rc=0
+for ((t = 0; t < tasks; t++)); do bash -c "${cmd}" || rc=1; done
+exit "${rc}"
 EOF
 
 cat > "${STUBS}/bin/sudo" <<'EOF'
 #!/bin/bash
+# Does nothing, unless STUB_SUDO is set: then each call's arguments go to
+# SUDO_LOG. STUB_SUDO=refuse answers as sudo does for a user with no rule for
+# the command, in a job with no terminal; STUB_SUDO=allow reads tee's input,
+# writes nothing and exits 0.
+[ -n "${STUB_SUDO:-}" ] || exit 0
+printf '%s\n' "$*" >> "${SUDO_LOG}"
+if [ "${STUB_SUDO}" = refuse ]; then echo "sudo: a password is required" >&2; exit 1; fi
+case " $* " in *" tee "*) cat > /dev/null ;; esac
 exit 0
 EOF
+
+# The step's sync, when STUB_NODE_PREP=run runs it: does nothing.
+printf '#!/bin/bash\nexit 0\n' > "${STUBS}/bin/sync"
 
 cat > "${STUBS}/bin/aws" <<'EOF'
 #!/bin/bash
@@ -836,6 +876,53 @@ else
     skipt "${ARM}: im4gn.16xlarge in a Turkish locale" "the tr_TR.UTF-8 locale is not installed"
 fi
 
+echo "== the cache drop and THP step, without and with passwordless sudo =="
+# srun and mpirun run the step once per task (STUB_NODE_PREP=run), in this
+# job of 8 tasks on 2 nodes, and sudo refuses as it does without a rule for the
+# user, or lets tee run. Every script starts one task per node (mpirun -np 2,
+# or srun --ntasks=2 --ntasks-per-node=1, since srun in a batch job otherwise
+# takes the job's SLURM_NTASKS) and gives sudo -n. Without passwordless sudo
+# the job runs WRF, is recorded and prints one NOTE; with it, each node gets
+# both settings and there is no NOTE.
+PREP_NOTE="NOTE: could not drop the page cache or enable transparent huge pages (this needs passwordless sudo); the run goes on without them."
+DROP="-n tee /proc/sys/vm/drop_caches"
+THP="-n tee /sys/kernel/mm/transparent_hugepage/enabled"
+# prep_launches: "<launcher> <tasks>" for each launch of the step, joined with |
+prep_launches() { awk -F'\t' '{printf "%s%s %s", (n++ ? "|" : ""), $1, $2}' "${STUBS}/node-prep.log"; }
+# sudo_calls: the sudo calls, "<count> <arguments>" for each, joined with |
+sudo_calls() { sort "${STUBS}/sudo.log" | uniq -c | awk '{c = $1; $1 = ""; printf "%s%s%s", (n++ ? "|" : ""), c, $0}'; }
+for s in "${SCRIPTS[@]}"; do
+    case "${s}" in *-intel.sbatch) launcher=srun;; *) launcher=mpirun;; esac
+    for mode in refuse allow; do
+        : > "${STUBS}/node-prep.log"; : > "${STUBS}/sudo.log"
+        run_script "${s}" "${FIX}/hourly-history.rsl" STUB_NODE_PREP=run STUB_SUDO="${mode}" \
+            NODE_PREP_LOG="${STUBS}/node-prep.log" SUDO_LOG="${STUBS}/sudo.log"
+        case "${mode}" in
+            refuse) l="${s}: without passwordless sudo"; notes=1; calls="2 ${DROP}"; nl="one NOTE"
+                    what="sudo -n, refused once on each node" ;;
+            allow)  l="${s}: with passwordless sudo"; notes=0; calls="2 ${DROP}|2 ${THP}"; nl="no NOTE"
+                    what="sudo -n writes both settings on each node" ;;
+        esac
+        [ "${RC}" -eq 0 ] && grep -q 'starting wrf task' <<<"${OUT}" && ok "${l}: the job runs WRF (exit 0)" \
+            || bad "${l}: the job runs WRF (exit 0)" "exit 0 and wrf.exe started" \
+                   "exit ${RC}; $(grep -c 'starting wrf task' <<<"${OUT}") wrf.exe start(s)"
+        recorded "${l}: the run is recorded"
+        n="$(grep -cxF -- "${PREP_NOTE}" <<<"${OUT}")"
+        [ "${n}" = "${notes}" ] && ok "${l}: ${nl} about the step" || bad "${l}: ${nl} about the step" "${notes}" "${n}"
+        got="$(prep_launches)"
+        [ "${got}" = "${launcher} 2" ] && ok "${l}: the step starts one task per node" \
+            || bad "${l}: the step starts one task per node" "${launcher} 2" "${got}"
+        got="$(sudo_calls)"
+        [ "${got}" = "${calls}" ] && ok "${l}: ${what}" || bad "${l}: ${what}" "${calls}" "${got}"
+        if [ "${launcher}" = srun ]; then
+            got="$(cut -f3 "${STUBS}/node-prep.log")"
+            case " ${got} " in
+                *" --ntasks=2 --ntasks-per-node=1 "*) ok "${l}: srun is given --ntasks=2 --ntasks-per-node=1" ;;
+                *) bad "${l}: srun is given --ntasks=2 --ntasks-per-node=1" "--ntasks=2 --ntasks-per-node=1" "${got}" ;;
+            esac
+        fi
+    done
+done
 echo "== the stubs kept AWS out of it =="
 [ -s "${STUBS}/aws-calls.log" ] && bad "no AWS call" "none" "$(head -1 "${STUBS}/aws-calls.log")" \
     || ok "no test called AWS"

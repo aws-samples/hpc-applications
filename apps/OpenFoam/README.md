@@ -139,7 +139,7 @@ OPENFOAM_ENV=/fsx/openfoam/aarch64-graviton4/openfoam-v2512-env.sh MESH_SIZE=236
 
 All benchmark scripts:
 - Create a unique run directory under `/fsx/openfoam/Run/`
-- Drop page caches and enable transparent huge pages before the run
+- Drop page caches and enable transparent huge pages before the run, with passwordless sudo; without it the run goes on without them, and the job log says so
 - Use EFA for inter-node communication (plus MULTIRAIL for Intel MPI)
 - Run `decomposePar` in the job, or copy a decomposition an earlier run saved (`DECOMP_CACHE`, see [Reusing a decomposition](#reusing-a-decomposition))
 - Report timings for `decomposePar`, `renumberMesh`, `potentialFoam`, and `simpleFoam` separately

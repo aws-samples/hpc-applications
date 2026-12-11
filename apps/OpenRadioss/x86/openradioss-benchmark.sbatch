@@ -23,9 +23,13 @@
 #                         0.00201 for ~2 min smoke.
 #   BASE_DIR              run output root (default: /fsx/openradioss)
 #   MODEL_DIR             input deck source (default: /fsx/openradioss/models/<model>)
+#   MODEL_ARCHIVE         the model's zip archive, unpacked into MODEL_DIR when MODEL_DIR is
+#                         empty or missing: an absolute path, or a URL that curl -fL
+#                         downloads (no default; see apps/OpenRadioss/README.md,
+#                         "Source and models")
 #
-# Usage:
-#   sbatch --nodes=1 openradioss-benchmark.sbatch             # Neon 1M, 1N
+# Usage (a model's first run, with MODEL_DIR empty, also needs MODEL_ARCHIVE):
+#   MODEL_ARCHIVE=/path/to/Neon1m11_2017.zip sbatch --nodes=1 openradioss-benchmark.sbatch   # Neon 1M, 1N
 #   MODEL=taurus10m SIM_TIME=0.01001 sbatch --nodes=4 openradioss-benchmark.sbatch
 
 #SBATCH --job-name=openradioss
@@ -43,16 +47,14 @@ MODEL="${MODEL:-neon1m}"
 THREADS_PER_RANK="${THREADS_PER_RANK:-1}"
 BASE_DIR="${BASE_DIR:-/fsx/openradioss}"
 
-# Model-specific config: deck filename prefix and download URL.
+# Model-specific config: deck filename prefix and default model directory.
 case "${MODEL}" in
     neon1m)
         DECK_PREFIX="NEON1M11"
-        MODEL_ARCHIVE_URL="https://openradioss.atlassian.net/wiki/download/attachments/47546369/Neon1m11_2017.zip?api=v2"
         DEFAULT_MODEL_DIR="${BASE_DIR}/models/neon1m"
         ;;
     taurus10m)
         DECK_PREFIX="TAURUS_A05_FFB50"
-        MODEL_ARCHIVE_URL="https://openradioss.atlassian.net/wiki/download/attachments/47546369/Taurus10M.zip?api=v2"
         DEFAULT_MODEL_DIR="${BASE_DIR}/models/taurus10m"
         ;;
     *)
@@ -61,6 +63,17 @@ case "${MODEL}" in
         ;;
 esac
 MODEL_DIR="${MODEL_DIR:-${DEFAULT_MODEL_DIR}}"
+MODEL_ARCHIVE="${MODEL_ARCHIVE:-}"
+# The model's input decks: MODEL_DIR or, when it is empty or missing, MODEL_ARCHIVE
+# unpacked into it. There is no default archive: the OpenRadioss wiki's download
+# addresses answered "not found" on 2026-12-10 (apps/OpenRadioss/README.md, "Source
+# and models").
+if { [ ! -d "${MODEL_DIR}" ] || [ -z "$(ls -A "${MODEL_DIR}" 2>/dev/null)" ]; } && [ -z "${MODEL_ARCHIVE}" ]; then
+    echo "ERROR: MODEL_DIR (${MODEL_DIR}) holds no ${MODEL} model, and MODEL_ARCHIVE is not set: stage the" \
+         "model's input decks in MODEL_DIR, or set MODEL_ARCHIVE to its zip archive (an absolute path or a" \
+         "URL); see apps/OpenRadioss/README.md, \"Source and models\"." >&2
+    exit 1
+fi
 
 NPROC_TOTAL=$(( SLURM_JOB_NUM_NODES * SLURM_NTASKS_PER_NODE ))
 if (( THREADS_PER_RANK > 1 )); then
@@ -130,15 +143,22 @@ ldd "$(which engine_linux64_gf_ompi)" 2>/dev/null | grep -E "libmpi|libfabric|li
 echo
 
 # ---------------------------------------------------------------------------
-# Stage the model (download + unzip once per cluster, then copy locally).
+# Stage the model: unpack MODEL_ARCHIVE into an empty MODEL_DIR, once (later runs
+# read MODEL_DIR). A URL is downloaded with curl -fL, so a refused download ends the
+# job with curl's own message, before anything is unpacked.
 # ---------------------------------------------------------------------------
 if [ ! -d "${MODEL_DIR}" ] || [ -z "$(ls -A "${MODEL_DIR}" 2>/dev/null)" ]; then
-    echo "=== Downloading ${MODEL} model ==="
     mkdir -p "${MODEL_DIR}"
-    archive="${MODEL_DIR}.zip"
-    curl -L -o "${archive}" "${MODEL_ARCHIVE_URL}"
-    unzip -q -d "${MODEL_DIR}" "${archive}"
-    rm -f "${archive}"
+    if [ -f "${MODEL_ARCHIVE}" ]; then
+        echo "=== Unpacking the ${MODEL} model from ${MODEL_ARCHIVE} ==="
+        unzip -q -d "${MODEL_DIR}" "${MODEL_ARCHIVE}"
+    else
+        echo "=== Downloading the ${MODEL} model ==="
+        archive="${MODEL_DIR}.zip"
+        curl -fL -o "${archive}" "${MODEL_ARCHIVE}"
+        unzip -q -d "${MODEL_DIR}" "${archive}"
+        rm -f "${archive}"
+    fi
 fi
 
 STARTER_DECK="$(find "${MODEL_DIR}" -maxdepth 3 -name "${DECK_PREFIX}_0000.rad" | head -1)"
