@@ -14,7 +14,7 @@
 #                                Used by the benchmark launcher when N==1.
 #
 #   2. Library_MPI (`gmx_mpi`):  multi-node, linked against the Amazon-provided
-#                                OpenMPI (4.1.7 or 5.0.9 depending on the
+#                                OpenMPI (4 or 5 depending on the
 #                                target). Built with -DGMX_MPI=ON
 #                                -DGMX_THREAD_MPI=OFF. Used when N>1.
 #
@@ -106,13 +106,13 @@ fi
 
 case "${OMPI_VERSION}" in
     4)
-        OMPI_MODULE="openmpi/4.1.7"
+        OMPI_MODULE="openmpi"
         OMPI_ROOT="/opt/amazon/openmpi"
         OMPI_TAG=""
         OMPI_ENV_SUFFIX="ompi"
         ;;
     5)
-        OMPI_MODULE="openmpi5/5.0.9amzn1"
+        OMPI_MODULE="openmpi5"
         OMPI_ROOT="/opt/amazon/openmpi5"
         OMPI_TAG="-ompi5"
         OMPI_ENV_SUFFIX="ompi5"
@@ -213,9 +213,26 @@ echo "CMake:  $(cmake --version | head -1)"
 # Make OpenMPI visible at build time. CMake's FindMPI picks it up via the
 # loaded module's PATH/MPI_HOME. Only the Library_MPI variant uses it; the
 # Thread_MPI variant configures with GMX_MPI=OFF and ignores any MPI on PATH.
+# The module is loaded without a version, so the build takes the node's
+# release of that Open MPI series; the build prints the module it loaded,
+# and the Library_MPI env script names its version.
 # ---------------------------------------------------------------------------
+loaded_module() {   # <name>: the loaded module <name> or <name>/<version>, or nothing
+    local rest="${LOADEDMODULES:-}:" m found=""
+    while [ -n "${rest}" ]; do
+        m="${rest%%:*}"; rest="${rest#*:}"
+        case "${m}" in "$1"|"$1"/*) found="${m}" ;; esac
+    done
+    printf '%s' "${found}"
+}
 module load "${OMPI_MODULE}"
 module load libfabric-aws
+OMPI_LOADED="$(loaded_module "${OMPI_MODULE}")"
+if [ -z "${OMPI_LOADED}" ]; then
+    echo "ERROR: no ${OMPI_MODULE} module is loaded (module load ${OMPI_MODULE})" >&2
+    exit 1
+fi
+echo "Open MPI module: ${OMPI_LOADED}"
 MPIRUN_BIN="${OMPI_ROOT}/bin/mpirun"
 echo "OpenMPI:        $("${MPIRUN_BIN}" --version | head -1)"
 echo "OpenMPI root:   ${OMPI_ROOT}"
@@ -389,7 +406,7 @@ chmod +x "${ENV_SCRIPT_TMPI}"
 
 cat > "${ENV_SCRIPT_OMPI}" <<ENV
 #!/bin/bash
-# GROMACS ${GROMACS_TAG} — ${TARGET_TAG} Library_MPI variant (GCC + OpenMPI ${OMPI_VERSION}, ${MCPU_FLAG}, ${GMX_SIMD})
+# GROMACS ${GROMACS_TAG} — ${TARGET_TAG} Library_MPI variant (GCC + OpenMPI ${OMPI_LOADED#*/}, ${MCPU_FLAG}, ${GMX_SIMD})
 # Multi-node capable. Invoke gmx_mpi under mpirun.
 module purge
 module load ${OMPI_MODULE}
