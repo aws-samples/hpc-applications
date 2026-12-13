@@ -49,14 +49,11 @@ line names that commit's full SHA:
 request that changes a boot script holds two commits:
 
 1. The change to the script.
-2. Every `Script` line moved to the full SHA of the first commit. On the five templates that take `EarlierStackUpdate`,
-   the head node's line has two values: the `main` URL for `yes`, which stacks launched from earlier versions of the
-   templates still name and which stays as it is, and the pinned URL. Keep the head node's earlier pinned URL
-   selectable too: every stack launched from the earlier templates names it, and ParallelCluster refuses a stack
-   update that changes a head node's `Script` line, so CloudFormation would roll back every update of those stacks.
-   For example, give `EarlierStackUpdate` a further value that keeps the earlier commit's line on those five
-   templates, and give the GPU template the same switch, since its head node's line is pinned too. The same pull
-   request also says which value fits which head node's line, in
+2. Every `Script` line moved to the full SHA of the first commit. Keep the head node's earlier pinned URL selectable:
+   every stack launched from the earlier templates names it, and ParallelCluster refuses a stack update that changes
+   a head node's `Script` line, so CloudFormation would roll back every update of those stacks. For example, give the
+   six templates a parameter that keeps the earlier commit's line on the head node. The same pull request also says
+   which value fits which head node's line, in
    [Updating a stack launched from an earlier version](ParallelCluster/README.md#updating-a-stack-launched-from-an-earlier-version)
    on the ParallelCluster page, and adapts `tests/test_boot_script_pins.py`.
 

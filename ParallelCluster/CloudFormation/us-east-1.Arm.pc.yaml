@@ -17,10 +17,6 @@ Metadata:
           - NodeReadBucket2
           - NodeReadSecretArn
           - NodeReadParameterName
-      - Label:
-          default: Update of an earlier stack
-        Parameters:
-          - EarlierStackUpdate
     ParameterLabels: 
       PrivateSubnet: 
         default: 'Private Subnet:'
@@ -36,8 +32,6 @@ Metadata:
         default: 'Secret the nodes may read (ARN):'
       NodeReadParameterName:
         default: 'Parameter Store parameter the nodes may read:'
-      EarlierStackUpdate:
-        default: 'Stack launched from an earlier version:'
 Parameters:
     PrivateSubnet: 
       Description: 'Please, enter the ID of the Private Subnet you wish to use (if you want to re-use an existing one), or just leave "AUTO".'
@@ -78,11 +72,6 @@ Parameters:
       Default: ''
       AllowedPattern: '^$|^/[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$'
       ConstraintDescription: 'Leave empty, or enter the full name of one Parameter Store parameter, which starts with a slash, such as /my-app/licence-key, with no wildcard.'
-    EarlierStackUpdate:
-      Description: 'Leave "no" for a new cluster. Choose "yes" only to update a stack launched from an earlier version of this template, whose head node fetched its boot script from the main branch of the repository: ParallelCluster cannot change the boot script of a head node, which ran it once at launch. Keep "yes" in every later update of that stack.'
-      Type: String
-      AllowedValues: ['no', 'yes']
-      Default: 'no'
 Conditions:
   CreateVpc: !Equals [!Ref PrivateSubnet, AUTO]
   CreateStorage: !Equals [!Ref FSx, AUTO]
@@ -91,7 +80,6 @@ Conditions:
   HasNodeReadBucket: !Or [!Condition HasNodeReadBucket1, !Condition HasNodeReadBucket2]
   HasNodeReadSecret: !Not [!Equals [!Ref NodeReadSecretArn, '']]
   HasNodeReadParameter: !Not [!Equals [!Ref NodeReadParameterName, '']]
-  KeepEarlierHeadNodeScript: !Equals [!Ref EarlierStackUpdate, 'yes']
 Resources:
   HPCNetworkStack:
     Type: AWS::CloudFormation::Stack
@@ -176,10 +164,7 @@ Resources:
               DeleteOnTermination: true
           CustomActions:
             OnNodeConfigured:
-              Script: !If
-                - KeepEarlierHeadNodeScript
-                - https://raw.githubusercontent.com/aws-samples/hpc-applications/main/ParallelCluster/post-install/post-install.headnode.sh
-                - https://raw.githubusercontent.com/aws-samples/hpc-applications/92def0bac09a2187ade33b5720b5f036046bd77b/ParallelCluster/post-install/post-install.headnode.sh
+              Script: https://raw.githubusercontent.com/aws-samples/hpc-applications/92def0bac09a2187ade33b5720b5f036046bd77b/ParallelCluster/post-install/post-install.headnode.sh
           Iam:
             AdditionalIamPolicies:
               - Policy: arn:aws:iam::aws:policy/AmazonSSMManagedEC2InstanceDefaultPolicy
