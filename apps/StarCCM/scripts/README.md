@@ -105,12 +105,18 @@ read -rs PODLIC && export PODLIC
 sbatch submit_batch.sbatch
 ```
 
-The 21.02 x86 scripts can also read the key when the job starts, from an AWS Systems
-Manager Parameter Store parameter (the nodes' role needs `ssm:GetParameter` on it):
+The 21.02 x86 scripts can also read the key when the job starts, from the AWS Systems
+Manager Parameter Store parameter that `PODLIC_SSM_PARAMETER` names:
 
 ```bash
 PODLIC_SSM_PARAMETER=/starccm/pod-key sbatch submit_batch.sbatch -v 21.04.007 -s model.sim
 ```
+
+The nodes' role needs `ssm:GetParameter` on that parameter: on a cluster from this
+repository's templates, name it in `NodeReadParameterName` at launch (see What the cluster's
+nodes can reach on the
+[ParallelCluster](../../../ParallelCluster/README.md#what-the-clusters-nodes-can-reach) or the
+[PCS](../../../PCS/README.md#what-the-clusters-nodes-can-reach) page).
 
 Every script passes the key to STAR-CCM+ in `LM_PROJECT` (what `-podkey` sets), which keeps
 it out of STAR-CCM+'s command line, log and `-benchmark` reports. Avoid `-l` on shared

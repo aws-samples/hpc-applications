@@ -11,13 +11,19 @@ users and the two certificate secrets' version labels before the run. It returns
 - The stubs: yum, cfn-init, chattr, logger and sleep do nothing, and sudo runs its command. cfn-signal notes the exit
   code it signals. realm and adcli read the admin password on their standard input and note only whether it is the
   right one; realm also refuses it on a node whose directory refuses the password (`Node.join_refused`), and adcli
-  refuses to create a user that exists, as adcli does. openssl writes a synthetic key and
-  certificate. aws answers the secretsmanager calls the script makes (get-secret-value, describe-secret and
-  put-secret-value) with the permissions the template gives the node's role (JoinRole's inline policies; its two
-  managed policies, AmazonSSMManagedInstanceCore and AmazonSSMDirectoryServiceAccess, allow no secretsmanager
-  action), refuses any other call, and evaluates --query with jmespath, the library the AWS CLI uses, for its text
-  output.
-- The PATH holds no other aws, realm, adcli, openssl, yum, sudo, chattr, logger or sleep.
+  refuses to create a user that exists, as adcli does. adcli info names one domain controller of two, dc1, and adcli
+  create-user creates the user disabled (userAccountControl 514, as adcli does) on the domain controller that
+  --domain-controller names, or else on the other one, dc2. kinit reads the admin password on its standard input and
+  stores a synthetic ticket in the file that KRB5CCNAME names, and kdestroy removes it. ldapsearch and ldapmodify take
+  a Kerberos (GSSAPI) bind only, with that ticket and LDAPSASL_NOCANON=on, and refuse any other option: ldapsearch
+  answers a user's DN and userAccountControl from the domain controller that -H names, and ldapmodify replaces that
+  userAccountControl. openssl writes a synthetic key and certificate. aws answers the secretsmanager calls the script
+  makes (get-secret-value, describe-secret and put-secret-value) with the permissions the template gives the node's
+  role (JoinRole's inline policies; its two managed policies, AmazonSSMManagedInstanceCore and
+  AmazonSSMDirectoryServiceAccess, allow no secretsmanager action), refuses any other call, and evaluates --query with
+  jmespath, the library the AWS CLI uses, for its text output.
+- The PATH holds no other aws, realm, adcli, kinit, kdestroy, ldapsearch, ldapmodify, openssl, yum, sudo, chattr,
+  logger or sleep.
 
 Each run makes the admin password and the synthetic private key at random, and keeps them in files of the run that only
 the stubs read. No stub prints either, and the tests compare them with the script's output through checks that never
@@ -61,7 +67,10 @@ MOVED = {
     "/etc/sysconfig/network-scripts/ifcfg-eth0": ("state/ifcfg-eth0", 1),
 }
 HIDDEN = frozenset({"aws", "aws_completer", "realm", "adcli", "openssl", "yum", "sudo", "chattr", "logger", "sleep",
-                    "cfn-init", "cfn-signal"})
+                    "cfn-init", "cfn-signal", "kinit", "kdestroy", "ldapsearch", "ldapmodify"})
+PRINCIPAL = "Admin@" + DOMAIN.upper()
+BASE = ",".join("DC=" + part for part in DOMAIN.split("."))
+DOMAIN_CONTROLLERS = ("dc1." + DOMAIN, "dc2." + DOMAIN)  # adcli info names the first
 
 STUBS = {
     "yum": '#!/bin/bash\necho "yum $1" >> "$NODE_STATE/calls"\n',
@@ -92,7 +101,21 @@ echo "realm: Couldn't join realm: the password was refused" >&2
 exit 1
 """,
     "adcli": r"""#!/bin/bash
-# adcli create-user -x -U Admin --domain=<domain> --display-name=<name> <name>, the admin password on standard input.
+# adcli info <domain> names the domain controller that discovery finds, dc1 (none with the file no-domain-controller
+# in the state directory). adcli create-user -x -U Admin --domain=<domain> [--domain-controller=<dc>]
+# --display-name=<name> <name>, the admin password on standard input, creates the user disabled, as adcli does
+# (userAccountControl 514), on the domain controller named, or else on dc2.
+if [ "$1" = info ]; then
+    echo "adcli info $2" >> "$NODE_STATE/calls"
+    echo "[domain]"
+    echo "domain-name = $2"
+    [ -e "$NODE_STATE/no-domain-controller" ] || echo "domain-controller = dc1.$2"
+    echo "domain-controller-site = Default-First-Site-Name"
+    echo "domain-controller-usable = yes"
+    [ -e "$NODE_STATE/no-domain-controller" ] || echo "domain-controllers = dc1.$2 dc2.$2"
+    echo "[computer]"
+    exit 0
+fi
 IFS= read -r given || true
 user=${@: -1}
 if [ "$1 $2 $3 $4" != "create-user -x -U Admin" ] || [ "$given" != "$(cat "$NODE_STATE/admin-password")" ]; then
@@ -104,8 +127,42 @@ if grep -qxF -- "$user" "$NODE_STATE/users"; then
     echo "adcli: creating user $user in domain failed: The user entry $user already exists in the domain" >&2
     exit 2
 fi
+dc=@SECOND_DC@
+for arg in "$@"; do
+    case $arg in --domain-controller=*) dc=${arg#--domain-controller=} ;; esac
+done
 echo "$user" >> "$NODE_STATE/users"
+echo "$dc 514" > "$NODE_STATE/account-$user"
 echo "adcli create-user $user" >> "$NODE_STATE/calls"
+""",
+    "kinit": r"""#!/bin/bash
+# kinit <principal>, the password on standard input: it stores a synthetic ticket in the file that KRB5CCNAME names,
+# under TMPDIR, as mktemp makes it. With the file kerberos-refused in the state directory, the KDC refuses it.
+IFS= read -r given || true
+if [ $# -ne 1 ] || [ "$1" != @PRINCIPAL@ ]; then
+    echo "kinit unexpected" >> "$NODE_STATE/calls"
+    exit 2
+fi
+if [ "$given" != "$(cat "$NODE_STATE/admin-password")" ] || [ -e "$NODE_STATE/kerberos-refused" ]; then
+    echo "kinit refused" >> "$NODE_STATE/calls"
+    echo "kinit: Password incorrect while getting initial credentials" >&2
+    exit 1
+fi
+case $KRB5CCNAME in
+    "$TMPDIR"/*) [ -f "$KRB5CCNAME" ] || { echo "kinit: no ticket file" >> "$NODE_STATE/calls"; exit 2; } ;;
+    *) echo "kinit: ticket file outside TMPDIR" >> "$NODE_STATE/calls"; exit 2 ;;
+esac
+echo "synthetic ticket $1" > "$KRB5CCNAME"
+echo "kinit $1" >> "$NODE_STATE/calls"
+""",
+    "kdestroy": r"""#!/bin/bash
+# kdestroy removes the ticket file that KRB5CCNAME names.
+if [ $# -ne 0 ] || [ -z "$KRB5CCNAME" ] || [ ! -f "$KRB5CCNAME" ]; then
+    echo "kdestroy: no ticket" >> "$NODE_STATE/calls"
+    exit 1
+fi
+rm -f "$KRB5CCNAME"
+echo "kdestroy" >> "$NODE_STATE/calls"
 """,
     "openssl": r"""#!/bin/bash
 # openssl req -x509 ... -keyout <key> ... -out <certificate>
@@ -215,6 +272,105 @@ result = jmespath.search(query, response) if query else response
 print(text(result) if options.get("output") == "text" else json.dumps(result, indent=4))
 '''
 
+LDAP_STUB = r'''
+"""Stubs of ldapsearch and ldapmodify for the domain admin node's user data. Each takes a Kerberos (GSSAPI) bind only,
+with the ticket that the kinit stub stored in the file that KRB5CCNAME names and LDAPSASL_NOCANON=on, to the domain
+controller that -H names, and refuses any other option. A user is in the state directory's account-<user> file: the
+domain controller it was created on, and its userAccountControl."""
+import os
+import sys
+
+STATE = os.environ["NODE_STATE"]
+TOOL = os.path.basename(sys.argv[0])
+BASE = "@BASE@"
+PRINCIPAL = "@PRINCIPAL@"
+OPTIONS = {"ldapsearch": {"-LLL": False, "-Q": False, "-Y": True, "-o": True, "-H": True, "-b": True},
+           "ldapmodify": {"-Q": False, "-Y": True, "-H": True}}[TOOL]
+
+
+def note(line):
+    with open(os.path.join(STATE, "calls"), "a") as f:
+        f.write(line + "\n")
+
+
+def refuse(line, message, code):
+    note(line)
+    sys.stderr.write(message + "\n")
+    sys.exit(code)
+
+
+def account(user):
+    path = os.path.join(STATE, "account-" + user)
+    if not os.path.exists(path):
+        return None
+    dc, control = open(path).read().split()
+    return dc, int(control)
+
+
+def dn_of(user):
+    return f"CN={user},OU=Users,OU=corp,{BASE}"
+
+
+args, options, operands = sys.argv[1:], {}, []
+while args:
+    arg = args.pop(0)
+    if not arg.startswith("-"):
+        operands.append(arg)
+    elif arg not in OPTIONS or (OPTIONS[arg] and not args):
+        refuse(f"{TOOL} unexpected option {arg}", f"{TOOL}: invalid option -- {arg}", 2)
+    else:
+        options[arg] = args.pop(0) if OPTIONS[arg] else True
+if options.get("-Y") != "GSSAPI" or not str(options.get("-H", "")).startswith("ldap://"):
+    refuse(f"{TOOL} unexpected bind", f"{TOOL}: not a Kerberos bind", 2)
+dc = options["-H"][len("ldap://"):]
+ticket_file = os.environ.get("KRB5CCNAME", "")
+ticket = open(ticket_file).read().strip() if ticket_file and os.path.isfile(ticket_file) else ""
+if ticket != f"synthetic ticket {PRINCIPAL}":
+    refuse(f"{TOOL}: no Kerberos ticket", "ldap_sasl_interactive_bind_s: Local error (-2)", 254)
+if os.environ.get("LDAPSASL_NOCANON") != "on":
+    refuse(f"{TOOL}: host name not taken as given", "ldap_sasl_interactive_bind_s: Local error (-2)", 254)
+
+if TOOL == "ldapsearch":
+    if options.get("-o") != "ldif-wrap=no" or options.get("-b") != BASE or len(operands) != 2 \
+            or operands[1] != "userAccountControl" or not operands[0].startswith("(sAMAccountName=") \
+            or not operands[0].endswith(")"):
+        refuse("ldapsearch unexpected search", "ldapsearch: unexpected search", 2)
+    user = operands[0][len("(sAMAccountName="):-1]
+    note(f"ldapsearch {user} on {dc}")
+    found = account(user)
+    if found and found[0] == dc:
+        print(f"dn: {dn_of(user)}")
+        print(f"userAccountControl: {found[1]}")
+        print()
+    # A search reference, which AD returns for a search from the domain's root: not the entry.
+    print(f"# refldap://DomainDnsZones.{dc.split('.', 1)[1]}/DC=DomainDnsZones,{BASE}")
+    sys.exit(0)
+
+lines = sys.stdin.read().split("\n")
+if operands or len(lines) != 6 or not lines[0].startswith("dn: ") \
+        or lines[1:3] != ["changetype: modify", "replace: userAccountControl"] \
+        or not lines[3].startswith("userAccountControl: ") or lines[4:] != ["-", ""]:
+    refuse("ldapmodify unexpected change", "ldapmodify: unexpected change", 2)
+dn, value = lines[0][len("dn: "):], lines[3][len("userAccountControl: "):]
+user = dn.split(",", 1)[0][len("CN="):]
+found = account(user)
+if not found or found[0] != dc or dn != dn_of(user):
+    refuse(f"ldapmodify {user}: no such object", "ldap_modify: No such object (32)", 32)
+if os.path.exists(os.path.join(STATE, "modify-refused")):
+    refuse(f"ldapmodify {user}: refused", "ldap_modify: Insufficient access (50)", 50)
+if os.path.exists(os.path.join(STATE, "modify-not-kept")):
+    note(f"ldapmodify {user} userAccountControl {value}: not kept")
+    sys.exit(0)
+with open(os.path.join(STATE, "account-" + user), "w") as f:
+    f.write(f"{dc} {int(value)}\n")
+note(f"ldapmodify {user} userAccountControl {value}")
+print(f'modifying entry "{dn}"')
+'''
+
+for _name in ("adcli", "kinit"):
+    STUBS[_name] = STUBS[_name].replace("@SECOND_DC@", DOMAIN_CONTROLLERS[1]).replace("@PRINCIPAL@", PRINCIPAL)
+LDAP_STUB = LDAP_STUB.replace("@BASE@", BASE).replace("@PRINCIPAL@", PRINCIPAL)
+
 
 def render_sub(sub, values: dict) -> str:
     """The text that Fn::Sub gives, with each variable from `values` (its own map's entries resolved through `values`
@@ -289,12 +445,17 @@ class Node:
     """What the node finds: the directory's users, and each certificate secret's version labels (version id -> its
     staging labels, as DescribeSecret lists them; {} for a secret with no value). `fail` makes every call of an
     operation fail with an AWS error code. `join_refused` makes the directory refuse the admin password at the domain
-    join, as it refuses a password that its password policy has expired."""
+    join, as it refuses a password that its password policy has expired. The last four make one step of setting
+    ReadOnlyUser's password not to expire fail."""
     users: list = field(default_factory=lambda: ["Admin"])
     certificate_labels: dict = field(default_factory=dict)
     private_key_labels: dict = field(default_factory=dict)
     fail: dict = field(default_factory=dict)
     join_refused: bool = False
+    no_domain_controller: bool = False   # adcli info names no domain controller
+    kerberos_refused: bool = False       # the KDC refuses the admin password at kinit
+    modify_refused: bool = False         # the directory refuses the change of userAccountControl
+    modify_not_kept: bool = False        # the directory answers the change, and does not keep it
 
 
 def first_node() -> Node:
@@ -318,6 +479,8 @@ class Result:
     signal: str | None          # the exit code cfn-signal sent, None when the script sent no signal
     calls: list                 # each stub's note, in order
     users: list                 # the directory's users after the run
+    accounts: dict              # user -> (the domain controller it was created on, its userAccountControl)
+    left_in_tmp: list           # what the run left in TMPDIR, the Kerberos ticket's file included
     labels: dict                # secret name -> its version labels after the run
     left_in_working_directory: list
     puts: dict = field(repr=False)            # secret name -> the value put into it
@@ -356,6 +519,9 @@ def run(node: Node, work: Path, tools: Path, template: dict = TEMPLATE) -> Resul
         (stubs / name).chmod(0o755)
     (stubs / "aws").write_text(f"#!{sys.executable}\n{AWS_STUB}")
     (stubs / "aws").chmod(0o755)
+    for name in ("ldapsearch", "ldapmodify"):
+        (stubs / name).write_text(f"#!{sys.executable}\n{LDAP_STUB}")
+        (stubs / name).chmod(0o755)
 
     admin_password = "Pw-" + secrets.token_urlsafe(18)
     private_key = "SYNTHETIC-PRIVATE-KEY-" + secrets.token_hex(16)
@@ -363,8 +529,14 @@ def run(node: Node, work: Path, tools: Path, template: dict = TEMPLATE) -> Resul
         (state / name).write_text(value)
         (state / name).chmod(0o600)
     (state / "users").write_text("".join(f"{user}\n" for user in node.users))
-    if node.join_refused:
-        (state / "join-refused").write_text("")
+    for user in node.users:
+        if user != "Admin":
+            (state / f"account-{user}").write_text(f"{DOMAIN_CONTROLLERS[0]} 512\n")
+    for flag, name in ((node.join_refused, "join-refused"), (node.no_domain_controller, "no-domain-controller"),
+                       (node.kerberos_refused, "kerberos-refused"), (node.modify_refused, "modify-refused"),
+                       (node.modify_not_kept, "modify-not-kept")):
+        if flag:
+            (state / name).write_text("")
     (state / "ifcfg-eth0").write_text("PEERDNS=yes\n")
     (state / "calls").write_text("")
     names = {arn: name for name, arn in ARNS.items()}
@@ -399,6 +571,9 @@ def run(node: Node, work: Path, tools: Path, template: dict = TEMPLATE) -> Resul
         signal=signal,
         calls=(state / "calls").read_text().splitlines(),
         users=(state / "users").read_text().split(),
+        accounts={p.name[len("account-"):]: (p.read_text().split()[0], int(p.read_text().split()[1]))
+                  for p in sorted(state.glob("account-*"))},
+        left_in_tmp=sorted(p.name for p in tmp.iterdir()),
         labels={names[arn]: s["labels"] for arn, s in after["secrets"].items()},
         puts={p.name[len("put-"):]: p.read_text() for p in state.glob("put-*")},
         output=output,

@@ -16,6 +16,7 @@ Metadata:
           - NodeReadBucket1
           - NodeReadBucket2
           - NodeReadSecretArn
+          - NodeReadParameterName
     ParameterLabels: 
       PrivateSubnet: 
         default: 'Private Subnet:'
@@ -29,6 +30,8 @@ Metadata:
         default: 'Second bucket the nodes may read:'
       NodeReadSecretArn:
         default: 'Secret the nodes may read (ARN):'
+      NodeReadParameterName:
+        default: 'Parameter Store parameter the nodes may read:'
 Parameters:
     PrivateSubnet: 
       Description: 'Please, enter the ID of the Private Subnet you wish to use (if you want to re-use an existing one), or just leave "AUTO".'
@@ -63,6 +66,12 @@ Parameters:
       Default: ''
       AllowedPattern: '^$|^arn:aws[a-z-]*:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[A-Za-z0-9/_+=.@-]+-[A-Za-z0-9]{6}$'
       ConstraintDescription: 'Leave empty, or enter the full ARN of one Secrets Manager secret, which ends with a hyphen and six characters, with no wildcard.'
+    NodeReadParameterName:
+      Description: 'Optional. The full name of one AWS Systems Manager Parameter Store parameter in the stack''s Region, starting with /, that the nodes may read (ssm:GetParameter on that parameter only), for example a licence key stored as a SecureString. Leave empty for none.'
+      Type: String
+      Default: ''
+      AllowedPattern: '^$|^/[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$'
+      ConstraintDescription: 'Leave empty, or enter the full name of one Parameter Store parameter, which starts with a slash, such as /my-app/licence-key, with no wildcard.'
 Conditions:
   CreateVpc: !Equals [!Ref PrivateSubnet, AUTO]
   CreateStorage: !Equals [!Ref FSx, AUTO]
@@ -70,6 +79,7 @@ Conditions:
   HasNodeReadBucket2: !Not [!Equals [!Ref NodeReadBucket2, '']]
   HasNodeReadBucket: !Or [!Condition HasNodeReadBucket1, !Condition HasNodeReadBucket2]
   HasNodeReadSecret: !Not [!Equals [!Ref NodeReadSecretArn, '']]
+  HasNodeReadParameter: !Not [!Equals [!Ref NodeReadParameterName, '']]
 Resources:
   HPCNetworkStack:
     Type: AWS::CloudFormation::Stack
@@ -108,6 +118,18 @@ Resources:
             Action:
               - secretsmanager:GetSecretValue
             Resource: !Ref NodeReadSecretArn
+  NodeReadParameterPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Condition: HasNodeReadParameter
+    Properties:
+      Description: Lets the nodes of the cluster read the one Parameter Store parameter named in NodeReadParameterName
+      PolicyDocument:
+        Version: 2012-10-17
+        Statement:
+          - Effect: Allow
+            Action:
+              - ssm:GetParameter
+            Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${NodeReadParameterName}'
   PclusterClusterProvider:
     Type: AWS::CloudFormation::Stack
     Properties:
@@ -146,8 +168,9 @@ Resources:
               Script: https://raw.githubusercontent.com/aws-samples/hpc-applications/92def0bac09a2187ade33b5720b5f036046bd77b/ParallelCluster/post-install/post-install.headnode.sh
           Iam:
             AdditionalIamPolicies:
-              - Policy: arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+              - Policy: arn:aws:iam::aws:policy/AmazonSSMManagedEC2InstanceDefaultPolicy
               - !If [HasNodeReadSecret, {Policy: !Ref NodeReadSecretPolicy}, !Ref AWS::NoValue]
+              - !If [HasNodeReadParameter, {Policy: !Ref NodeReadParameterPolicy}, !Ref AWS::NoValue]
             S3Access: !If
               - HasNodeReadBucket
               - - !If [HasNodeReadBucket1, {BucketName: !Ref NodeReadBucket1}, !Ref AWS::NoValue]
@@ -193,8 +216,9 @@ Resources:
                   Enabled: false
               Iam:
                 AdditionalIamPolicies:
-                  - Policy: arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+                  - Policy: arn:aws:iam::aws:policy/AmazonSSMManagedEC2InstanceDefaultPolicy
                   - !If [HasNodeReadSecret, {Policy: !Ref NodeReadSecretPolicy}, !Ref AWS::NoValue]
+                  - !If [HasNodeReadParameter, {Policy: !Ref NodeReadParameterPolicy}, !Ref AWS::NoValue]
                 S3Access: !If
                   - HasNodeReadBucket
                   - - !If [HasNodeReadBucket1, {BucketName: !Ref NodeReadBucket1}, !Ref AWS::NoValue]
@@ -226,8 +250,9 @@ Resources:
                   Enabled: false
               Iam:
                 AdditionalIamPolicies:
-                  - Policy: arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+                  - Policy: arn:aws:iam::aws:policy/AmazonSSMManagedEC2InstanceDefaultPolicy
                   - !If [HasNodeReadSecret, {Policy: !Ref NodeReadSecretPolicy}, !Ref AWS::NoValue]
+                  - !If [HasNodeReadParameter, {Policy: !Ref NodeReadParameterPolicy}, !Ref AWS::NoValue]
                 S3Access: !If
                   - HasNodeReadBucket
                   - - !If [HasNodeReadBucket1, {BucketName: !Ref NodeReadBucket1}, !Ref AWS::NoValue]
@@ -259,8 +284,9 @@ Resources:
                   Enabled: false
               Iam:
                 AdditionalIamPolicies:
-                  - Policy: arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+                  - Policy: arn:aws:iam::aws:policy/AmazonSSMManagedEC2InstanceDefaultPolicy
                   - !If [HasNodeReadSecret, {Policy: !Ref NodeReadSecretPolicy}, !Ref AWS::NoValue]
+                  - !If [HasNodeReadParameter, {Policy: !Ref NodeReadParameterPolicy}, !Ref AWS::NoValue]
                 S3Access: !If
                   - HasNodeReadBucket
                   - - !If [HasNodeReadBucket1, {BucketName: !Ref NodeReadBucket1}, !Ref AWS::NoValue]
