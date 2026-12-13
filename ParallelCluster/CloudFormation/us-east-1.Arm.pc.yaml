@@ -149,7 +149,7 @@ Resources:
         AdditionalIamPolicies: !Ref PClusterPolicy
       TemplateURL: !Sub
         - https://${AWS::Region}-aws-parallelcluster.s3.${AWS::Region}.${AWS::URLSuffix}/parallelcluster/${Version}/templates/custom_resource/cluster.yaml
-        - { Version: 3.15.0, Region: !Ref AWS::Region }
+        - { Version: 3.16.3, Region: !Ref AWS::Region }
   PclusterCluster:
     Type: Custom::PclusterCluster
     Properties:
@@ -160,7 +160,7 @@ Resources:
           ImdsSupport: v2.0
         Region: us-east-1
         Image:
-          Os: alinux2
+          Os: alinux2023
         HeadNode:
           InstanceType: m7g.4xlarge
           Networking:
