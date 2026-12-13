@@ -8,11 +8,21 @@ These tests pin that each of the six templates has one such nested stack, of Par
 Region, that the cluster is the one it provides, and that every template's cluster and every config under
 ParallelCluster/config runs Amazon Linux 2023.
 
+They also pin ParallelCluster/README.md to that version: every version it names is 3.16.3, but for 3.15.0, the
+version of stacks launched before, which only its "Updating ..." sections name. Those sections link the 3.15.0
+templates and configs at one commit of this repository; in a git checkout (outside one, those tests are skipped), the
+tests check that the commit is in the history of HEAD or of origin/main and that its six templates are of
+ParallelCluster 3.15.0.
+
 Run with:
     python -m pip install -r tests/requirements.txt
     python -m pytest tests/test_parallelcluster_version.py -q
 """
 from __future__ import annotations
+
+import re
+import subprocess
+from pathlib import Path
 
 import pytest
 import yaml
@@ -83,3 +93,82 @@ def test_every_templates_cluster_runs_amazon_linux_2023(path):
 def test_every_config_runs_amazon_linux_2023(path):
     image = yaml.safe_load(path.read_text())["Image"]
     assert image["Os"] == OS, image
+
+
+# --- The ParallelCluster page -----------------------------------------------------------------------------------------
+
+PAGE = cfn.REPO / "ParallelCluster" / "README.md"
+
+# The ParallelCluster version of the stacks launched before these templates.
+EARLIER_VERSION = "3.15.0"
+
+# A version number, x.y.z, not inside a longer dotted number.
+_VERSION_TEXT = re.compile(r"(?<![\w.])\d+\.\d+\.\d+(?![\w.])")
+
+# A link to a file or a directory of this repository at a full commit SHA.
+_COMMIT_LINK = re.compile(r"https://github\.com/aws-samples/hpc-applications/(?:blob|tree)/([0-9a-f]{40})/([^)\s#?]+)")
+
+
+def page_lines():
+    """The page's lines, each with the heading of the section it is in."""
+    heading = ""
+    for line in PAGE.read_text().splitlines():
+        if line.startswith("#"):
+            heading = line.lstrip("#").strip()
+        yield heading, line
+
+
+def test_every_version_on_the_page_is_3_16_3_but_3_15_0_in_the_update_sections():
+    versions = []
+    for heading, line in page_lines():
+        for version in _VERSION_TEXT.findall(line):
+            in_an_update_section = heading.startswith("Updating")
+            versions.append((in_an_update_section, version))
+            assert version == VERSION or (in_an_update_section and version == EARLIER_VERSION), (heading, line)
+    assert (False, VERSION) in versions, "the page outside its update sections names no version"
+    assert (True, EARLIER_VERSION) in versions, "the update sections name no earlier version"
+
+
+def commit_links() -> set[tuple[str, str]]:
+    return set(_COMMIT_LINK.findall(PAGE.read_text()))
+
+
+def test_the_page_links_the_six_templates_and_the_configs_at_one_commit():
+    links = commit_links()
+    assert len({commit for commit, _ in links}) == 1, links
+    assert {target for _, target in links} == \
+        {str(p.relative_to(cfn.REPO)) for p in TEMPLATES} | {str(CONFIG.relative_to(cfn.REPO))}, links
+
+
+def git(*args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "-C", str(cfn.REPO), *args], capture_output=True)
+
+
+def in_a_git_checkout() -> bool:
+    try:
+        top = git("rev-parse", "--show-toplevel")
+    except FileNotFoundError:
+        return False
+    return top.returncode == 0 and Path(top.stdout.decode().strip()).resolve() == cfn.REPO.resolve()
+
+
+needs_history = pytest.mark.skipif(not in_a_git_checkout(),
+                                   reason="reads the repository's history: needs a git checkout of it")
+
+
+@needs_history
+def test_the_pages_commit_is_in_the_history_and_holds_the_3_15_0_templates(tmp_path):
+    (commit,) = {commit for commit, _ in commit_links()}
+    assert git("cat-file", "-e", f"{commit}^{{commit}}").returncode == 0, \
+        f"{commit} is not in this clone; a shallow clone lacks it (git fetch --unshallow)"
+    assert any(git("merge-base", "--is-ancestor", commit, ref).returncode == 0 for ref in ("HEAD", "origin/main")), \
+        f"{commit} is not an ancestor of HEAD or of origin/main"
+    assert git("cat-file", "-e", f"{commit}:{CONFIG.relative_to(cfn.REPO)}").returncode == 0
+    for path in TEMPLATES:
+        shown = git("show", f"{commit}:{path.relative_to(cfn.REPO)}")
+        assert shown.returncode == 0, shown.stderr.decode()
+        copy = tmp_path / path.name
+        copy.write_bytes(shown.stdout)
+        stacks = cfn.resources(cfn.load(copy), "AWS::CloudFormation::Stack")
+        _, variables = stacks["PclusterClusterProvider"]["Properties"]["TemplateURL"]["Fn::Sub"]
+        assert variables["Version"] == EARLIER_VERSION, (path.name, variables)
