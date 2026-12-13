@@ -13,12 +13,17 @@ These tests pin:
   none for another version, the build prints the tarball's SHA-256 and goes on;
 - Charm++'s build and NAMD's ./config command lines;
 - the install: bin/namd3, bin/psfgen (NAMD's, for the launcher's 20STMV benchmark; a psfgen that does not build
-  leaves namd3 installed, with a NOTE), and the env script, whose lines load the MPI modules and put namd3 on PATH.
+  leaves namd3 installed, with a NOTE), and the env script, whose lines load the MPI modules and put namd3 on PATH;
+- the Open MPI module: OPENMPI_MODULE defaults to `openmpi`, with no version, so the build loads the node's release of
+  Open MPI 4, prints `Open MPI module: <the module>` and names it in the env script's header; a value a user sets is
+  still used; and a node without the module, or a module command that loads nothing, stops the build before Charm++
+  is built, with an error that names the module.
 
-They run the script with stubs of sudo, curl, mpicxx and make, on a synthetic NAMD source tarball (a stub config and a
-bundled Charm++ tarball with a stub build) and a synthetic FFTW tarball (a stub configure), from a temporary directory,
-with a clean environment and a PATH that holds no other compiler driver, MPI, Slurm, ssh, curl, aws or sudo command:
-no compiler, MPI, network or NAMD source is needed. Every value is synthetic.
+They run the script with the stub module command of tests/openmpi_module_stub.py (by default a node with openmpi/4.1.8,
+whose stub mpicxx the load puts on PATH) and stubs of sudo, curl and make, on a synthetic NAMD source tarball (a stub
+config and a bundled Charm++ tarball with a stub build) and a synthetic FFTW tarball (a stub configure), from a
+temporary directory, with a clean environment and a PATH that holds no other compiler driver, MPI, module, Slurm, ssh,
+curl, aws or sudo command: no compiler, MPI, network or NAMD source is needed. Every value is synthetic.
 
 Run with:
     python -m pip install -r tests/requirements.txt
@@ -37,6 +42,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+
+import openmpi_module_stub as ms
 
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "apps" / "NAMD" / "x86" / "build_namd_x86.sbatch"
@@ -79,9 +86,6 @@ case "${url}" in
 esac
 [ -n "${out}" ] && [ -f "${src}" ] || exit 22
 cp "${src}" "${out}"
-"""
-MPICXX_STUB = r"""#!/bin/bash
-[ "$1" = --showme:version ] && echo "mpicxx: Open MPI 4.1.7 (Language: C++)"
 """
 # make: logs its working directory and arguments. In the FFTW tree (where the stub configure left .stub-prefix),
 # "install" creates <prefix>/lib/libfftw3f.a; in NAMD's Linux-* build directory, it creates an executable namd3, or
@@ -168,6 +172,7 @@ class Build:
     base: Path
     state: Path
     target: str = "hpc8a"
+    stub: ms.ModuleStub | None = None
 
     def args(self, name: str) -> list[str] | None:
         path = self.state / name
@@ -204,16 +209,18 @@ def host_tools(tmp_path_factory) -> Path:
 
 
 def build(work: Path, tools: Path, env: dict[str, str | None] | None = None, staged_source: bool = True,
-          staged_fftw: bool = False) -> Build:
+          staged_fftw: bool = False, node: tuple[str, ...] | None = ms.OTHER_NAMES) -> Build:
     """Run the build script in `work`/submit, with BASE_DIR `work`/base and NAMD_SRC `work`/src/<tarball>.
 
     `staged_source` stages the synthetic NAMD source at NAMD_SRC; `staged_fftw` stages the synthetic FFTW tarball at
-    BASE_DIR/src/ (otherwise the stub curl serves it). `env` adds variables, or unsets them (None)."""
+    BASE_DIR/src/ (otherwise the stub curl serves it). `node` is the stub node's modules, which the stub module
+    command of tests/openmpi_module_stub.py offers; with None, no stub module command is given. `env` adds variables,
+    or unsets them (None)."""
     stubs, state, submit, base, src, served, tmp = (work / d for d in ("stubs", "state", "submit", "base", "src",
                                                                        "served", "tmp"))
     for d in (stubs, state, submit, base, src, served / "mirror", tmp):
         d.mkdir(parents=True, exist_ok=True)
-    for name, text in {"sudo": SUDO_STUB, "curl": CURL_STUB, "mpicxx": MPICXX_STUB, "make": MAKE_STUB}.items():
+    for name, text in {"sudo": SUDO_STUB, "curl": CURL_STUB, "make": MAKE_STUB}.items():
         (stubs / name).write_text(text)
         (stubs / name).chmod(0o755)
     for version in ("3.3.10", "3.3.9"):
@@ -228,6 +235,9 @@ def build(work: Path, tools: Path, env: dict[str, str | None] | None = None, sta
                "STATE": str(state), "STUB_SRC": str(served), "STUB_MIRROR_URL": MIRROR_URL, "SLURM_JOB_ID": JOB_ID,
                "BASE_DIR": str(base), "NAMD_SRC": str(src / "NAMD_3.0.2_Source.tar.gz"), "COMPILE_CORES": "4",
                "FFTW_SHA256": FFTW_SYNTHETIC_SHA256}
+    stub = ms.module_stub(work / "module", node) if node is not None else None
+    if stub is not None:
+        job_env.update(stub.env)
     for name, value in (env or {}).items():
         if value is None:
             job_env.pop(name, None)
@@ -235,7 +245,7 @@ def build(work: Path, tools: Path, env: dict[str, str | None] | None = None, sta
             job_env[name] = value
     proc = subprocess.run([BASH, str(SCRIPT)], cwd=submit, env=job_env, capture_output=True, text=True,
                           errors="replace", timeout=120)
-    return Build(proc, base, state, job_env.get("TARGET_CPU", "hpc8a"))
+    return Build(proc, base, state, job_env.get("TARGET_CPU", "hpc8a"), stub)
 
 
 def built(b: Build) -> Build:
@@ -340,11 +350,12 @@ def test_namd_is_compiled_with_its_avx512_arch_and_the_env_script_says_so(tmp_pa
 
 
 def env_text(b: Build, arch: str, isa: str) -> str:
-    """The env script the build should write for its target."""
+    """The env script the build should write for its target, on its stub node."""
     return ("#!/bin/bash\n"
             f"# NAMD 3.0.2 — x86_64, target {b.target} (Charm++ mpi-linux-x86_64-smp over OpenMPI/EFA, NAMD arch "
             f"{arch})\n"
-            "module load openmpi/4.1.7 libfabric-aws 2>/dev/null || true\n"
+            f"# Built with the Open MPI module {b.stub.name('openmpi')}\n"
+            "module load openmpi libfabric-aws 2>/dev/null || true\n"
             f'export NAMD_ROOT="{b.install}"\n'
             'export PATH="${NAMD_ROOT}/bin:${PATH}"\n'
             'export LD_LIBRARY_PATH="${NAMD_ROOT}/lib:${LD_LIBRARY_PATH:-}"\n'
@@ -402,7 +413,7 @@ def test_the_build_installs_namd3_and_an_env_script_that_loads_the_mpi_modules(t
     b = built(build(tmp_path, host_tools))
     assert os.access(b.install / "bin" / "namd3", os.X_OK)
     lines = (b.install / "namd-3.0.2-x86-env.sh").read_text().splitlines()
-    for line in ("module load openmpi/4.1.7 libfabric-aws 2>/dev/null || true",
+    for line in ("module load openmpi libfabric-aws 2>/dev/null || true",
                  f'export NAMD_ROOT="{b.install}"', 'export PATH="${NAMD_ROOT}/bin:${PATH}"',
                  'export LD_LIBRARY_PATH="${NAMD_ROOT}/lib:${LD_LIBRARY_PATH:-}"', 'export NAMD_VERSION="3.0.2"',
                  'export CHARM_ARCH="mpi-linux-x86_64-smp"'):
@@ -470,3 +481,68 @@ def test_a_psfgen_that_does_not_build_leaves_namd3_installed_with_a_note(tmp_pat
     assert "NOTE: psfgen did not build; namd3 is installed without it, and only the 20STMV benchmark " \
            "(MODEL=20STMV) needs it" in b.proc.stderr.splitlines(), b.proc.stderr
     assert (b.install / "namd-3.0.2-x86-env.sh").exists()
+
+
+# A module command that loads nothing: an executable on PATH, given when the stub module command is not.
+INERT_MODULE = "#!/bin/bash\nexit 0\n"
+
+
+def env_lines(b: Build) -> list[str]:
+    return (b.install / "namd-3.0.2-x86-env.sh").read_text().splitlines()
+
+
+def open_mpi_module_lines(b: Build) -> list[str]:
+    """The lines the build printed that name the Open MPI module it loaded."""
+    return [line for line in b.proc.stdout.splitlines() if line.startswith("Open MPI module:")]
+
+
+def test_the_open_mpi_module_defaults_to_the_open_mpi_4_series_without_a_version():
+    assert [name for _, name in ms.open_mpi_module_names(SCRIPT.read_text())] == ["openmpi"]
+
+
+@pytest.mark.parametrize("node", sorted(ms.NODES))
+def test_the_build_loads_the_nodes_openmpi_and_names_it_in_the_env_script(node, tmp_path, host_tools):
+    b = built(build(tmp_path, host_tools, node=ms.NODES[node]))
+    loaded = b.stub.name("openmpi")
+    assert open_mpi_module_lines(b) == [f"Open MPI module: {loaded}"], b.proc.stdout
+    assert b.stub.calls() == ["load openmpi libfabric-aws"]
+    assert f"MPI backend over mpicxx: Open MPI {ms.version_of(loaded)} (Language: C++)" in b.proc.stdout
+    lines = env_lines(b)
+    assert [name for _, name in ms.open_mpi_module_names("\n".join(lines))] == ["openmpi"], lines
+    assert "module load openmpi libfabric-aws 2>/dev/null || true" in lines
+    assert f"# Built with the Open MPI module {loaded}" in lines
+
+
+@pytest.mark.parametrize("value,node", [("openmpi5", ms.OTHER_NAMES), ("openmpi/4.1.7", ms.NAMES_UNTIL_NOW)],
+                         ids=["openmpi5-on-other-names", "openmpi/4.1.7-on-names-until-now"])
+def test_an_openmpi_module_a_user_sets_is_still_used(value, node, tmp_path, host_tools):
+    b = built(build(tmp_path, host_tools, env={"OPENMPI_MODULE": value}, node=node))
+    loaded = b.stub.name(ms.series_of(value))
+    assert open_mpi_module_lines(b) == [f"Open MPI module: {loaded}"], b.proc.stdout
+    assert b.stub.calls() == [f"load {value} libfabric-aws"]
+    lines = env_lines(b)
+    assert f"module load {value} libfabric-aws 2>/dev/null || true" in lines
+    assert f"# Built with the Open MPI module {loaded}" in lines
+
+
+def assert_stopped_before_charm(b: Build, module: str) -> None:
+    """Exit status 1 with the error that names the module, before Charm++ or NAMD was built or anything installed."""
+    assert b.proc.returncode == 1, b.proc.stdout + b.proc.stderr
+    assert f"ERROR: no {module} module is loaded (module load {module})" in b.proc.stderr.splitlines(), b.proc.stderr
+    assert open_mpi_module_lines(b) == []
+    assert b.args("charm-build.args") is None and b.args("config.args") is None
+    assert not (b.install / "bin").exists() and not (b.install / "namd-3.0.2-x86-env.sh").exists()
+
+
+@pytest.mark.parametrize("value,node", [(None, ("libfabric-aws",)), ("openmpi/4.1.7", ms.OTHER_NAMES)],
+                         ids=["no-openmpi-module", "a-version-the-node-does-not-have"])
+def test_a_node_without_the_module_stops_the_build_before_charm_is_built(value, node, tmp_path, host_tools):
+    module = value or "openmpi"
+    b = build(tmp_path, host_tools, env={"OPENMPI_MODULE": value}, node=node)
+    assert_stopped_before_charm(b, module)
+    assert b.stub.calls() == [f"load {module} libfabric-aws"]
+
+
+def test_a_module_command_that_loads_nothing_stops_the_build_before_charm_is_built(tmp_path, host_tools):
+    ms.write_stubs(tmp_path / "stubs", {"module": INERT_MODULE})
+    assert_stopped_before_charm(build(tmp_path, host_tools, node=None), "openmpi")

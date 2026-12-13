@@ -114,6 +114,12 @@ The build script:
    `namd-<version>-x86-env.sh`, that loads the Open MPI and `libfabric-aws` modules, puts them on the `PATH`, and
    names the target (`NAMD_TARGET_CPU`) and its instruction set (`NAMD_ISA`).
 
+By default the build loads the Open MPI module without a version (`OPENMPI_MODULE` is `openmpi`), so it links the
+cluster's Open MPI 4 release, and prints `Open MPI module: openmpi/<version>`. The env script loads the same module
+name, and its header comment names the module the build loaded. An env script written by an earlier version of this
+script loads `openmpi/4.1.7`: on a cluster with another Open MPI 4 release, rebuild, or change that line to
+`module load openmpi libfabric-aws 2>/dev/null || true`.
+
 | `TARGET_CPU` | For | `-march` / `-mtune` | NAMD arch file | Instruction set |
 |---|---|---|---|---|
 | `hpc8a` (default), `hpc7a`, `m8a` | hpc8a, hpc7a and m8a instances | `x86-64-v4` / `znver4` | `Linux-AVX512-g++` | AVX-512 |
@@ -137,7 +143,7 @@ two hours (`#SBATCH --time=02:00:00`); pass `sbatch --time` to change it.
 | `COMPILE_CORES` | `48` | Parallel build jobs |
 | `NAMD_SRC` | `${BASE_DIR}/src/NAMD_${NAMD_VERSION}_Source.tar.gz` | The staged source tarball |
 | `NAMD_SRC_URL` | none | A private mirror to fetch the source from when it is not staged |
-| `OPENMPI_MODULE` | `openmpi/4.1.7` | The Open MPI module Charm++ is built against and the env script loads |
+| `OPENMPI_MODULE` | `openmpi` | The Open MPI module Charm++ is built against and the env script loads; with no version, the cluster's Open MPI 4 release |
 | `FFTW_VERSION` | `3.3.10` | FFTW release, fetched from fftw.org unless `${BASE_DIR}/src/fftw-<version>.tar.gz` exists |
 | `FFTW_SHA256` | FFTW's published SHA-256 for 3.3.10 | The FFTW tarball's expected SHA-256. For another version with none set, the build prints the tarball's SHA-256 and goes on |
 

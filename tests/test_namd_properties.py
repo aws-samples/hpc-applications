@@ -36,20 +36,24 @@ from hypothesis import assume, example, given, settings, strategies as st
 
 
 def env_script(version: str, install_dir: str, charm_arch: str,
-               openmpi_module: str = "openmpi/4.1.7",
+               openmpi_module: str = "openmpi",
                namd_arch: str = "Linux-AVX512-g++", target: str = "hpc8a",
-               isa: str = "avx512") -> str:
+               isa: str = "avx512", loaded: str = "") -> str:
     """Mirror of the env-script heredoc in build_namd_x86.sbatch.
 
     Returns the full text the build script writes to
     `namd-<version>-x86-env.sh`. The script module-loads OpenMPI (so
     mpirun is on PATH) and libfabric-aws (EFA), exports NAMD_ROOT / PATH /
     LD_LIBRARY_PATH, and records NAMD_VERSION, the Charm++ arch, the build
-    target and its instruction set.
+    target and its instruction set. It loads `openmpi_module`
+    (OPENMPI_MODULE: by default `openmpi`, with no version), and its header
+    names `loaded`, the module the build found loaded (`openmpi/4.1.8`,
+    say).
     """
     return dedent(f"""\
         #!/bin/bash
         # NAMD {version} — x86_64, target {target} (Charm++ {charm_arch} over OpenMPI/EFA, NAMD arch {namd_arch})
+        # Built with the Open MPI module {loaded}
         module load {openmpi_module} libfabric-aws 2>/dev/null || true
         export NAMD_ROOT="{install_dir}"
         export PATH="${{NAMD_ROOT}}/bin:${{PATH}}"
@@ -146,7 +150,12 @@ charm_archs = st.sampled_from([
     "mpi-linux-x86_64-smp",
     "mpi-linux-arm8-smp",
 ])
-openmpi_modules = st.sampled_from(["openmpi/4.1.7", "openmpi5/5.0.9amzn1"])
+# OPENMPI_MODULE: the default (`openmpi`, no version), or a value a user sets.
+openmpi_modules = st.sampled_from(["openmpi", "openmpi5", "openmpi/4.1.7"])
+# The version of the Open MPI module a build found loaded: any release of
+# the series the node offers ("4.1.7", "4.1.8", "5.0.9amzn1", ...).
+loaded_versions = st.from_regex(r"^[0-9]\.[0-9]{1,2}\.[0-9]{1,2}(amzn[0-9])?$",
+                                fullmatch=True)
 models = st.sampled_from(SUPPORTED_MODELS)
 bad_models = st.text(min_size=0, max_size=12).filter(
     lambda s: s not in SUPPORTED_MODELS
@@ -289,17 +298,27 @@ class TestEnvScriptGeneration:
 
     @settings(max_examples=100)
     @given(version=namd_versions, charm_arch=charm_archs,
-           openmpi_module=openmpi_modules)
+           openmpi_module=openmpi_modules, ompi_version=loaded_versions)
     def test_env_script_invariants(self, version, charm_arch,
-                                   openmpi_module) -> None:
+                                   openmpi_module, ompi_version) -> None:
         install_dir = f"/fsx/namd/x86_64/{version}-hpc8a"
-        text = env_script(version, install_dir, charm_arch, openmpi_module)
+        # The module the build found loaded: a name with a version is loaded
+        # as it is; a series' name, as the node's release of that series.
+        loaded = (openmpi_module if "/" in openmpi_module
+                  else f"{openmpi_module}/{ompi_version}")
+        text = env_script(version, install_dir, charm_arch, openmpi_module,
+                          loaded=loaded)
+        lines = text.splitlines()
 
         # (a) libfabric-aws (EFA) module load present.
         assert re.search(r"^module load .*\blibfabric-aws\b", text,
                          re.MULTILINE), text
-        # OpenMPI module also loaded so mpirun is on PATH.
-        assert openmpi_module in text, text
+        # OpenMPI module also loaded so mpirun is on PATH (a whole line:
+        # "module load openmpi" is a prefix of "module load openmpi5"), and
+        # the header names the module the build loaded.
+        assert (f"module load {openmpi_module} libfabric-aws 2>/dev/null "
+                "|| true") in lines, text
+        assert f"# Built with the Open MPI module {loaded}" in lines, text
 
         # (b) PATH prepends the install bin (where namd3 lives).
         assert f'export NAMD_ROOT="{install_dir}"' in text, text
