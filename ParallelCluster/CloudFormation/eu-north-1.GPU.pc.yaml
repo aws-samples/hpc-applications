@@ -105,7 +105,8 @@ Resources:
             Action:
               - iam:AttachRolePolicy
               - iam:DetachRolePolicy
-            Resource: "*"
+            Resource:
+              - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/parallelcluster/*'
   NodeReadSecretPolicy:
     Type: AWS::IAM::ManagedPolicy
     Condition: HasNodeReadSecret
