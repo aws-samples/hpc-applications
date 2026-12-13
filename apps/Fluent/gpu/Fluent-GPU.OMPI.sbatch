@@ -6,12 +6,24 @@
 #SBATCH --partition=g5
 
 ######################## EFA settings ######################## 
-module load openmpi/4.1.6    
+module load openmpi
 #export  FI_PROVIDER="efa"
 #export OMPI_MCA_mtl_ofi_verbose=1
 #export FI_EFA_RECVWIN_SIZE=65536
 module load libfabric-aws
 export OPENMPI_ROOT="$(dirname $(dirname $(which mpirun)))"
+# The Open MPI module is loaded without a version, so the job takes the node's
+# release of Open MPI 4, and prints the module it loaded.
+loaded_module() {   # <name>: the loaded module <name> or <name>/<version>, or nothing
+    local rest="${LOADEDMODULES:-}:" m found=""
+    while [ -n "${rest}" ]; do
+        m="${rest%%:*}"; rest="${rest#*:}"
+        case "${m}" in "$1"|"$1"/*) found="${m}" ;; esac
+    done
+    printf '%s' "${found}"
+}
+OMPI_LOADED="$(loaded_module openmpi)"
+echo "Open MPI module: ${OMPI_LOADED:-none loaded}"
 ######################## EFA settings ######################## 
 
 fluentversion=${1:-"v261"}
