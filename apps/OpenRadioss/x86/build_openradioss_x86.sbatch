@@ -7,8 +7,9 @@
 #
 # This build uses the upstream "linux64_gf" architecture target (GCC +
 # gfortran) with OpenMPI support.  Upstream recommends OpenMPI 4.1.2+
-# but any OpenMPI 4.1 works; we use the system module (4.1.7) so EFA is
-# automatically available at runtime.
+# but any OpenMPI 4.1 works; we use the system module (openmpi, the
+# node's release of Open MPI 4) so EFA is automatically available at
+# runtime.
 #
 # Override in the job's environment (VAR=value sbatch ...) rather than in an
 # sbatch --export list (apps/OpenRadioss/README.md, "Passing settings"):
@@ -111,9 +112,26 @@ echo "CMake: $(cmake --version | head -1)"
 # ---------------------------------------------------------------------------
 # Make OpenMPI visible at build time (OpenRadioss build_script.sh defaults
 # OMPI to /opt/openmpi; we override via -mpi-root).
+# The module is loaded without a version, so the build takes the node's
+# release of Open MPI 4; the build prints the module it loaded, and the env
+# script names its version.
 # ---------------------------------------------------------------------------
-module load openmpi/4.1.7
+loaded_module() {   # <name>: the loaded module <name> or <name>/<version>, or nothing
+    local rest="${LOADEDMODULES:-}:" m found=""
+    while [ -n "${rest}" ]; do
+        m="${rest%%:*}"; rest="${rest#*:}"
+        case "${m}" in "$1"|"$1"/*) found="${m}" ;; esac
+    done
+    printf '%s' "${found}"
+}
+module load openmpi
 module load libfabric-aws
+OMPI_LOADED="$(loaded_module openmpi)"
+if [ -z "${OMPI_LOADED}" ]; then
+    echo "ERROR: no openmpi module is loaded (module load openmpi)" >&2
+    exit 1
+fi
+echo "Open MPI module: ${OMPI_LOADED}"
 OMPI_ROOT="${OPENMPI_ROOT:-/opt/amazon/openmpi}"
 # On AL2023 the Amazon-built OpenMPI places libs under lib64 (not lib), so
 # OpenRadioss's default -mpi-root expansion of "-L${root}/lib" fails to
@@ -210,9 +228,9 @@ fi
 # ---------------------------------------------------------------------------
 cat > "${ENV_SCRIPT}" <<ENV
 #!/bin/bash
-# OpenRadioss ${OPENRADIOSS_TAG} — x86_64 build (GCC + OpenMPI, ${TARGET_CPU})
+# OpenRadioss ${OPENRADIOSS_TAG} — x86_64 build (GCC + OpenMPI ${OMPI_LOADED#*/}, ${TARGET_CPU})
 module purge
-module load openmpi/4.1.7
+module load openmpi
 module load libfabric-aws
 export OPENRADIOSS_ROOT="${INSTALL_DIR}"
 export PATH="\${OPENRADIOSS_ROOT}/exec:\${PATH}"

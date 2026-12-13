@@ -9,10 +9,11 @@ URL, into it; MODEL_ARCHIVE has no default. Without either a benchmark stops wit
 makes its run directory; a download the server refuses stops it with curl's status, before anything is unpacked; a
 staged MODEL_DIR downloads and unpacks nothing; a local archive is unpacked with no download.
 
-These tests run each script itself with stubs of git, sudo, module, gcc, gfortran and cmake (the builds), and of curl
-(the instance metadata and the model download), unzip, mpirun, fi_info, ldd, scontrol, srun, the OpenRadioss starter
-and engine and the recorder (the benchmarks), and a PATH that holds no other git, sudo, curl, unzip, aws, MPI or Slurm
-command, from a temporary directory: nothing is cloned, installed or downloaded. Every value is synthetic.
+These tests run each script itself with stubs of git, sudo, gcc, gfortran and cmake and the stub module command of
+tests/openmpi_module_stub.py (the builds), and of curl (the instance metadata and the model download), unzip, mpirun,
+fi_info, ldd, scontrol, srun, the OpenRadioss starter and engine and the recorder (the benchmarks), and a PATH that
+holds no other git, sudo, curl, unzip, aws, MPI, module or Slurm command, from a temporary directory: nothing is
+cloned, installed or downloaded. Every value is synthetic.
 
 Run with:
     python -m pip install -r tests/requirements.txt
@@ -27,6 +28,8 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
+
+import openmpi_module_stub as ms
 
 REPO = Path(__file__).resolve().parents[1]
 APP = REPO / "apps" / "OpenRadioss"
@@ -53,7 +56,6 @@ exit 0
 BUILD_STUBS = {
     "git": GIT_STUB,
     "sudo": "#!/bin/bash\nprintf '%s\\n' \"$*\" >> \"${STATE}/sudo.log\"\nexit 0\n",
-    "module": "#!/bin/bash\nexit 0\n",
     "gcc": "#!/bin/bash\necho 'gcc (stub) 11.5.0'\n",
     "gfortran": "#!/bin/bash\necho 'GNU Fortran (stub) 11.5.0'\n",
     "cmake": "#!/bin/bash\necho 'cmake version 3.22.2 (stub)'\n",
@@ -140,7 +142,8 @@ def lines(path: Path) -> list[str]:
 
 def build(arch: str, work: Path, tools: Path, repo: str | None):
     """Run one build script as a 1-node job, from `work`/submit, with OPENRADIOSS_REPO set to `repo` (unset when
-    None). Returns the process and the state directory the stubs log to."""
+    None), on a stub node with the Open MPI modules of tests/openmpi_module_stub.py's OTHER_NAMES. Returns the process
+    and the state directory the stubs log to."""
     stubs, state, base, ompi = work / "stubs", work / "state", work / "base", work / "openmpi"
     for d in (state, base, work / "submit"):
         d.mkdir(parents=True)
@@ -148,7 +151,8 @@ def build(arch: str, work: Path, tools: Path, repo: str | None):
     write_stubs(ompi / "bin", {"mpirun": "#!/bin/bash\necho 'mpirun (Open MPI) 4.1.7'\n"})
     env = {"PATH": f"{stubs}{os.pathsep}{tools}", "HOME": str(work), "LC_ALL": "C", "STATE": str(state),
            "BASE_DIR": str(base), "OPENMPI_ROOT": str(ompi), "TARGET": "graviton4", "COMPILE_CORES": "2",
-           "SLURM_JOB_ID": "4242", "SLURM_JOB_NUM_NODES": "1", "SLURM_SUBMIT_DIR": str(work / "submit")}
+           "SLURM_JOB_ID": "4242", "SLURM_JOB_NUM_NODES": "1", "SLURM_SUBMIT_DIR": str(work / "submit"),
+           **ms.module_stub(work / "module", ms.OTHER_NAMES).env}
     if repo is not None:
         env["OPENRADIOSS_REPO"] = repo
     proc = subprocess.run([BASH, str(BUILDS[arch])], cwd=work / "submit", env=env, capture_output=True, text=True,
