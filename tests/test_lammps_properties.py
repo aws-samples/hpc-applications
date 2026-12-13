@@ -35,19 +35,24 @@ from hypothesis import given, settings, strategies as st
 # ---------------------------------------------------------------------------
 
 def env_script(arch: str, target: str, ompi_version: int, tag: str,
-               install_dir: str) -> str:
+               install_dir: str, loaded: str = "") -> str:
     """Mirror of the env-script heredoc in the build sbatch files.
 
     Returns the full text the build script would write to
-    `lammps-<tag>[-ompi5]-env.sh`.
+    `lammps-<tag>[-ompi5]-env.sh`. It loads `openmpi` (Open MPI 4) or
+    `openmpi5`, with no version, and its header names the version of
+    `loaded`, the module the build found loaded (`openmpi/4.1.8`, say):
+    the text after its first `/`, as the scripts' `${OMPI_LOADED#*/}`
+    gives it.
     """
     if ompi_version == 5:
-        module = "openmpi5/5.0.9amzn1"
+        module = "openmpi5"
     else:
-        module = "openmpi/4.1.7"
+        module = "openmpi"
+    version = loaded.split("/", 1)[-1]
     return dedent(f"""\
         #!/bin/bash
-        # LAMMPS {tag} — {arch}/{target} (GCC + OpenMPI {ompi_version})
+        # LAMMPS {tag} — {arch}/{target} (GCC + OpenMPI {version})
         module purge
         module load {module}
         module load libfabric-aws
@@ -164,6 +169,10 @@ archs = st.sampled_from(["x86_64", "aarch64-graviton3", "aarch64-graviton4",
                          "aarch64-graviton3-ompi5", "aarch64-graviton4-ompi5"])
 arm_targets = st.sampled_from(["graviton3", "graviton4"])
 ompi_versions = st.sampled_from([4, 5])
+# The version of the Open MPI module a build found loaded: any release of
+# the series the node offers ("4.1.7", "4.1.8", "5.0.9amzn1", ...).
+loaded_versions = st.from_regex(r"^[0-9]\.[0-9]{1,2}\.[0-9]{1,2}(amzn[0-9])?$",
+                                fullmatch=True)
 tags = st.from_regex(r"^stable_[0-9A-Za-z_]{3,30}$", fullmatch=True)
 models = st.sampled_from(["lj", "rhodo", "eam"])
 instance_types = st.sampled_from([
@@ -179,15 +188,20 @@ instance_types = st.sampled_from([
 @settings(max_examples=200)
 @given(arch=archs, target=st.sampled_from(["hpc8a", "hpc7a", "graviton3",
                                            "graviton4"]),
-       ompi_version=ompi_versions, tag=tags)
-def test_env_script_contains_required_exports(arch, target, ompi_version, tag):
+       ompi_version=ompi_versions, tag=tags, version=loaded_versions)
+def test_env_script_contains_required_exports(arch, target, ompi_version, tag,
+                                              version):
     install_dir = f"/fsx/lammps/{arch}/{tag}"
-    text = env_script(arch, target, ompi_version, tag, install_dir)
+    series = "openmpi5" if ompi_version == 5 else "openmpi"
+    text = env_script(arch, target, ompi_version, tag, install_dir,
+                      loaded=f"{series}/{version}")
 
-    if ompi_version == 5:
-        assert "module load openmpi5/5.0.9amzn1" in text
-    else:
-        assert "module load openmpi/4.1.7" in text
+    # Whole lines: "module load openmpi" is a prefix of "module load openmpi5".
+    loads = [name for name in re.findall(r"^module load (\S+)\s*$", text,
+                                         re.MULTILINE)
+             if name.split("/", 1)[0] in ("openmpi", "openmpi5")]
+    assert loads == [series], text
+    assert f"(GCC + OpenMPI {version})" in text, text
     assert f'export LAMMPS_ROOT="{install_dir}"' in text
     assert "${LAMMPS_ROOT}/bin:${PATH}" in text
     assert "${LAMMPS_ROOT}/lib64:${LAMMPS_ROOT}/lib" in text

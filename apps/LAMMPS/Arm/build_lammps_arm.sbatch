@@ -71,12 +71,12 @@ esac
 
 case "${OMPI_VERSION}" in
     4)
-        OMPI_MODULE="openmpi/4.1.7"
+        OMPI_MODULE="openmpi"
         OMPI_ROOT="/opt/amazon/openmpi"
         OMPI_TAG=""
         ;;
     5)
-        OMPI_MODULE="openmpi5/5.0.9amzn1"
+        OMPI_MODULE="openmpi5"
         OMPI_ROOT="/opt/amazon/openmpi5"
         OMPI_TAG="-ompi5"
         ;;
@@ -118,8 +118,25 @@ echo "GCC:    $(gcc --version | head -1)"
 echo "G++:    $(g++ --version | head -1)"
 echo "CMake:  $(cmake --version | head -1)"
 
+# The Open MPI module is loaded without a version, so the build takes the
+# node's release of that series; the build prints the module it loaded, and
+# the env script names its version.
+loaded_module() {   # <name>: the loaded module <name> or <name>/<version>, or nothing
+    local rest="${LOADEDMODULES:-}:" m found=""
+    while [ -n "${rest}" ]; do
+        m="${rest%%:*}"; rest="${rest#*:}"
+        case "${m}" in "$1"|"$1"/*) found="${m}" ;; esac
+    done
+    printf '%s' "${found}"
+}
 module load "${OMPI_MODULE}"
 module load libfabric-aws
+OMPI_LOADED="$(loaded_module "${OMPI_MODULE}")"
+if [ -z "${OMPI_LOADED}" ]; then
+    echo "ERROR: no ${OMPI_MODULE} module is loaded (module load ${OMPI_MODULE})" >&2
+    exit 1
+fi
+echo "Open MPI module: ${OMPI_LOADED}"
 echo "OpenMPI: $("${OMPI_ROOT}"/bin/mpirun --version | head -1)"
 echo "OpenMPI root: ${OMPI_ROOT}"
 
@@ -191,7 +208,7 @@ file "${LMP_BIN}"
 # ---------------------------------------------------------------------------
 cat > "${ENV_SCRIPT}" <<ENV
 #!/bin/bash
-# LAMMPS ${LAMMPS_TAG} — ${TARGET_TAG} (GCC + OpenMPI ${OMPI_VERSION}, ${MCPU_FLAG})
+# LAMMPS ${LAMMPS_TAG} — ${TARGET_TAG} (GCC + OpenMPI ${OMPI_LOADED#*/}, ${MCPU_FLAG})
 module purge
 module load ${OMPI_MODULE}
 module load libfabric-aws
