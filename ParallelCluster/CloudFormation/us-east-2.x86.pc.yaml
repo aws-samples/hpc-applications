@@ -44,7 +44,7 @@ Parameters:
       AllowedPattern: ^(AUTO|sg-[0-9a-z]+)$
       Default : AUTO
     FSx: 
-      Description: 'Please, enter your FSx ID, or just leave "AUTO" if you want to re-use an existing one.'
+      Description: 'Leave "AUTO" to create a new FSx for Lustre file system for the cluster, which is deleted with this stack, or enter the ID (fs-...) of an existing file system to use it.'
       Type: String
       AllowedPattern: ^(AUTO|fs-[0-9a-z]+)$
       Default : AUTO
@@ -348,7 +348,7 @@ Resources:
               Enabled: true
 Outputs:
   HeadNodeIp:
-    Description: The Public IP address of the HeadNode
+    Description: Private IP address of the head node
     Value: !GetAtt [ PclusterCluster, headNode.privateIpAddress ]
   FileSystemId:
     Value: !If [CreateStorage, !GetAtt HPCStorageStack.Outputs.FileSystemId, !Ref FSx]

@@ -1,5 +1,5 @@
 AWSTemplateFormatVersion: '2010-09-09'
-Description: HPC-Networking
+Description: HPC-Storage
 Parameters:
   PrivateSubnet:
     Description: The ID of your private subnet.
