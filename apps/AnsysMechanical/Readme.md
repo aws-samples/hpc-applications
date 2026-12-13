@@ -269,8 +269,31 @@ export FI_EFA_FORK_SAFE=1
 module load libfabric-aws
 ```
 
+What this block does for MAPDL, as checked on 2024 R2, 2025 R1 and 2026 R1:
+
+  * **MAPDL runs the Intel MPI of its own install, not the cluster's.** With
+    `-mpi intelmpi`, the launcher starts the Intel MPI that ships in the Ansys
+    install (under `v261/tp/MPI/Intel/` for 2026 R1) with the libfabric
+    bundled with it, and that libfabric has the `efa` provider. So
+    `I_MPI_OFI_LIBRARY_INTERNAL=0`, `module load intelmpi` and
+    `module load libfabric-aws` do not choose the libraries MAPDL loads: the
+    solver loaded the bundled ones with these three lines and without them,
+    and used EFA either way. The example script keeps `module load intelmpi`
+    because it runs its own per-node preparation steps with the cluster's
+    `mpirun`.
+  * **Two lines do specific work for MAPDL.** `I_MPI_OFI_PROVIDER=efa` pins the
+    provider (below), and `FI_EFA_FORK_SAFE=1` is what lets 2025 R1 start (see
+    [The default MPI depends on the release](#the-default-mpi-depends-on-the-release)).
+  * **The other two lines were not tested on their own**:
+    `I_MPI_FABRICS=shm:ofi` and `I_MPI_MULTIRAIL=1`. On multi-node runs with
+    AMD processors, 2025 R1's launcher replaces the first (see
+    [The default MPI depends on the release](#the-default-mpi-depends-on-the-release)).
+
 Confirm EFA is actually in use — set `I_MPI_DEBUG=5` and look for
-`libfabric provider: efa` in the output.
+`libfabric provider: efa` in the job's log, not in MAPDL's `-o` file: Intel
+MPI prints it in the launcher's output.
+[Checking which MPI and network a run used](#checking-which-mpi-and-network-a-run-used)
+lists more ways to tell.
 
 Two distinct cases worth separating, because they fail in opposite ways:
 
