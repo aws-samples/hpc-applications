@@ -11,7 +11,7 @@ Everything here was tested on **2026 R1** (`v261`, `ansys261`). The general
 guidance — DMP invocation, EFA settings, memory sizing, scratch placement, judging
 success from the output rather than the exit status — should apply to 2023 and
 newer, but **verify the release-specific details** rather than assuming they carry
-over. Two things in particular are version-sensitive:
+over. Three things in particular are version-sensitive:
 
   * **The output-verdict logic depends on exact solver output text.** The success
     markers and the wording of the benign fixed-iteration termination are matched
@@ -20,6 +20,11 @@ over. Two things in particular are version-sensitive:
     is extended — deliberately fail-closed, but it does mean re-checking.
   * **The library paths below embed both the version directory (`v261`) and a
     bundled component version (`polyflow26.1.0`)**, which change every release.
+  * **The MPI that MAPDL starts when the command line names none.** On nodes
+    with AMD processors that is Intel MPI in 2024 R2 and Open MPI in 2025 R1
+    and 2026 R1, and the Open MPI 4 builds they start did not use EFA on our
+    nodes (see
+    [The default MPI depends on the release](#the-default-mpi-depends-on-the-release)).
 
 Treat the library paths as verified for 2026 R1 only and re-derive them for other
 releases (the [recipe](#required-os-libraries-on-amazon-linux-2023) shows how).
@@ -204,7 +209,9 @@ Two rules worth keeping whichever way you build the list:
   * `-dis` selects the distributed-memory (DMP) solver, `-mpi intelmpi` the MPI
     implementation. Intel MPI was the faster of the two options in our testing on
     AWS, and it is the one whose EFA path we verified — see
-    [EFA settings](#efa-settings).
+    [EFA settings](#efa-settings). Keep `-mpi intelmpi` on the command line:
+    without `-mpi`, the release picks the MPI itself (see
+    [The default MPI depends on the release](#the-default-mpi-depends-on-the-release)).
   * **Do not run the job as root.** `-ssh` launches the remote ranks over SSH
     using the *submitting user's* SSH identity, and on AWS ParallelCluster only
     the default user (`ec2-user`) holds the inter-node key pair — root has an
@@ -281,6 +288,81 @@ Two distinct cases worth separating, because they fail in opposite ways:
 If you deliberately want the fallback (e.g. a mixed fleet where some nodes lack
 EFA), leave the provider unpinned but then always check the `I_MPI_DEBUG=5` line
 before trusting a timing.
+
+## The default MPI depends on the release
+
+Every command line on this page passes `-mpi intelmpi`. Keep it: without
+`-mpi`, the launcher picks the MPI itself, and on nodes with AMD processors its
+pick changed between releases. We checked 2024 R2, 2025 R1 and 2026 R1 (not
+2025 R2) in December 2026, with two nodes per run, on `hpc8a.96xlarge` and
+`hpc6a.48xlarge` nodes of an AWS ParallelCluster 3.16 cluster (Amazon Linux
+2023), and 2025 R1 with Intel MPI on `hpc8a.96xlarge` only:
+
+| Release | MPI started without `-mpi`, on AMD processors | Used EFA |
+|---|---|---|
+| 2024 R2 (`v242`) | Intel MPI 2021.11 | yes |
+| 2025 R1 (`v251`) | Open MPI 4.0.5 | no |
+| 2026 R1 (`v261`) | Open MPI 4.1.8 | no |
+
+  * **The bundled Open MPI 4 builds did not use EFA on these nodes**: neither
+    the defaults (4.0.5 in 2025 R1, 4.1.8 in 2026 R1) nor 2024 R2's 4.0.5 when
+    asked for with `-mpi openmpi`. The ranks on different nodes talked over
+    TCP, and the EFA devices' byte counters did not move. The 4.0.5 builds
+    have no libfabric (OFI) components. The 4.1.8 build has them, but they
+    need UCX and XPMEM libraries (`libucp.so.0`, `libxpmem.so.0` and others)
+    that these nodes do not have, so Open MPI leaves them out. We did not test
+    it with those libraries installed. The installs also hold Open MPI 5
+    builds, for which we have no result.
+  * **Nothing in the output names the network.** The launcher turns off Open
+    MPI's messages about components that do not load
+    (`OMPI_MCA_mca_base_component_show_load_errors=0`), and the solve
+    completes. In every pair we ran, it took longer than the same solve with
+    Intel MPI over EFA. MAPDL's output file may still warn that the link is
+    slow (see
+    [Checking which MPI and network a run used](#checking-which-mpi-and-network-a-run-used)).
+  * **2024 R2 looks for EFA before it picks.** It searches the output of
+    `fi_info` for `efa` (`fi_info` was on the `PATH` in our runs) and prints
+    `NOTE: AMD processors have been detected in this EFA cluster.  Intel MPI being used automatically.`
+    With `-mpi intelmpi` on the command line, no release looks.
+  * **2025 R1 needs `FI_EFA_FORK_SAFE=1` with Intel MPI.** Without it MAPDL
+    stops at start: its licence checkout forks a process, the libfabric EFA
+    provider prints its `fork()` message, which ends in
+    `Your job will now abort.`, and MAPDL ends with
+    `forrtl: error (76): Abort trap signal`. With the variable, as in
+    [EFA settings](#efa-settings), it ran; 2024 R2 and 2026 R1 also ran
+    without it.
+  * **2025 R1 replaces `I_MPI_FABRICS`.** Its launcher sets
+    `I_MPI_FABRICS=mlx` itself on multi-node runs with AMD processors,
+    whatever the job exported. Its Intel MPI answers
+    `mlx fabric is unknown or has been removed from the product, please use ofi or shm:ofi instead.`
+    in the `I_MPI_DEBUG=5` output and goes on, and the provider pin works all
+    the same.
+
+## Checking which MPI and network a run used
+
+  * **MAPDL's output file names the MPI**: `MPI Type: INTELMPI` or
+    `MPI Type: OPENMPI`, then `MPI Version:`.
+  * **With Intel MPI, `I_MPI_DEBUG=5` names the provider** in the job's log:
+    `libfabric provider: efa`. Open MPI prints no such line.
+  * **The EFA devices count the bytes they send**, whatever the MPI. Run
+    `cat /sys/class/infiniband/*/ports/1/hw_counters/tx_bytes` on a compute
+    node before and after the solve: over EFA the counters grow, over TCP they
+    do not move.
+  * **MAPDL measures the link itself**, in its output file: the lines that
+    start with `Latency time` and `Communication speed`, each for one core.
+    Its `Core` and `Machine Name` table says which core is on which node.
+    Compare the lines of a core on another node with those of a run known to
+    use EFA on the same instance type: over TCP they showed a clearly lower
+    speed and a higher latency.
+  * **MAPDL may warn of a slow link**, in its output file. In a 2026 R1 run
+    with Open MPI on two `hpc8a.96xlarge` nodes, a `*** WARNING ***` said that
+    the communication speed between processor 0 and a processor on the other
+    node "is significantly slower than the recommended minimum interconnect
+    speed for this system", a minimum that MAPDL computes from the processor
+    and memory speeds. The message spans several lines: search the file for
+    `interconnect`. The run of the same model with Intel MPI over EFA printed
+    no such warning. We looked for it in those two runs only, so a run without
+    the warning is not shown to use EFA.
 
 # Key settings & tips (performance related ones)
 
