@@ -314,6 +314,9 @@ Resources:
           Dashboards:
             CloudWatch:
               Enabled: true
+        Tags:
+          - Key: hpc-applications:parallelcluster-version
+            Value: 3.16.3
 Outputs:
   HeadNodeIp:
     Description: Private IP address of the head node

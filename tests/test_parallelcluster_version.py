@@ -5,8 +5,9 @@ resource (Custom::PclusterCluster), whose provider is a nested stack: the templa
 each version, in each Region,
 https://<Region>-aws-parallelcluster.s3.<Region>.<URL suffix>/parallelcluster/<version>/templates/custom_resource/cluster.yaml.
 These tests pin that each of the six templates has one such nested stack, of ParallelCluster 3.16.3 in the stack's own
-Region, that the cluster is the one it provides, and that every template's cluster and every config under
-ParallelCluster/config runs Amazon Linux 2023.
+Region, that the cluster is the one it provides, that the cluster's configuration carries the tag
+hpc-applications:parallelcluster-version with the provider's version as its value, and that every template's cluster
+and every config under ParallelCluster/config runs Amazon Linux 2023.
 
 They also pin ParallelCluster/README.md to that version: every version it names is 3.16.3, but for 3.15.0, the
 version of stacks launched before, which only its "Updating ..." sections name. Those sections link the 3.15.0
@@ -81,6 +82,30 @@ def test_the_cluster_is_the_one_that_provider_creates(path):
     assert list(clusters) == ["PclusterCluster"], list(clusters)
     assert clusters["PclusterCluster"]["Properties"]["ServiceToken"] == \
         {"Fn::GetAtt": ["PclusterClusterProvider", "Outputs.ServiceToken"]}
+
+
+# The tag that names the cluster's ParallelCluster version. Each template's cluster carries it, with the version of the
+# template's provider as its value, so that a template that moves to another version also changes its cluster's
+# configuration: an update of a stack of another version then always reaches the custom resource, which refuses it
+# before it changes the cluster.
+VERSION_TAG = "hpc-applications:parallelcluster-version"
+
+
+def provider_version(template: dict) -> str:
+    """The Version that a template gives the template URL of its PclusterClusterProvider."""
+    _, variables = template["Resources"]["PclusterClusterProvider"]["Properties"]["TemplateURL"]["Fn::Sub"]
+    return variables["Version"]
+
+
+@pytest.mark.parametrize("path", TEMPLATES, ids=ids(TEMPLATES))
+def test_the_cluster_carries_its_providers_version_in_a_tag(path):
+    template = cfn.load(path)
+    configuration = template["Resources"]["PclusterCluster"]["Properties"]["ClusterConfiguration"]
+    tags = configuration.get("Tags")
+    assert isinstance(tags, list), "the cluster's configuration has no top-level Tags"
+    values = [tag.get("Value") for tag in tags if isinstance(tag, dict) and tag.get("Key") == VERSION_TAG]
+    assert len(values) == 1, tags
+    assert isinstance(values[0], str) and values[0] == provider_version(template), (values[0], provider_version(template))
 
 
 @pytest.mark.parametrize("path", TEMPLATES, ids=ids(TEMPLATES))
