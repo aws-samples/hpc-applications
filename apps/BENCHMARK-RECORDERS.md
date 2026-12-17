@@ -20,6 +20,10 @@ OptiStruct, STAR-CCM+, WRF, GROMACS, OpenRadioss, LAMMPS, NAMD**.
 > contribute nothing to the dataset until that is added. See
 > [`apps/QuantumEspresso/README.md`](QuantumEspresso/README.md).
 
+> **Exception: PyFR.** `apps/PyFR` does not ship a recorder yet, and its
+> launch scripts therefore do not call one. PyFR runs contribute nothing to
+> the dataset until that is added. See [`apps/PyFR/README.md`](PyFR/README.md).
+
 ---
 
 ## Design principles
