@@ -107,6 +107,9 @@ OPTIONS
     --table NAME              Override the destination table name entirely.
     --region REGION           AWS region of the table (default: us-east-1).
     --id ID                   Record id (DynamoDB key). Auto-generated if omitted.
+                              A row is written once. To replay a run that has
+                              a row, give its record id here (the table then
+                              refuses the put) or use --no-put.
 
   Core run configuration (auto-detected on SLURM/EC2 when omitted):
     --instance-type TYPE      EC2 instance type (e.g. hpc8a.96xlarge).
@@ -376,9 +379,18 @@ if [ "$attempt_put" -eq 1 ]; then
     fi
     # AWS_CLI_SESSION_ID_DISABLED: AWS CLI v2 then writes no session cache under $HOME.
     put_err="$( AWS_CLI_SESSION_ID_DISABLED=true aws dynamodb put-item --region "$REGION" --table-name "$TABLE" \
-                    --item "file://${JSON_FILE}" 2>&1 )"
+                    --item "file://${JSON_FILE}" \
+                    --condition-expression "attribute_not_exists(record_id)" 2>&1 )"
     if [ $? -eq 0 ]; then
         echo "Stored in DynamoDB: table=${TABLE} record_id=${RECORD_ID}"
+    elif [[ "$put_err" == *ConditionalCheckFailedException* ]]; then
+        # A row is written once: the table already holds this record_id, and the put changed nothing.
+        if [ "$DO_PUT" = "yes" ]; then
+            echo "ERROR: ${TABLE} already holds record_id=${RECORD_ID}; nothing was written (a row is written once)." >&2
+            exit 1
+        fi
+        echo "NOTE: ${TABLE} already holds record_id=${RECORD_ID}; nothing was written (a row is written once)." >&2
+        echo "      The JSON is kept at ${JSON_FILE}." >&2
     else
         if [ "$DO_PUT" = "yes" ]; then
             echo "ERROR: put-item failed: ${put_err}" >&2
