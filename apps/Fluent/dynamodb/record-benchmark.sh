@@ -84,6 +84,12 @@ DO_PUT="auto"           # auto | yes | no
 # Canonical fields (may be supplied via flag or environment).
 INSTANCE_TYPE="${INSTANCE_TYPE:-}"
 OPERATING_SYSTEM="${OPERATING_SYSTEM:-}"
+CLUSTER_PLATFORM="${CLUSTER_PLATFORM:-}"
+PC_VERSION="${PC_VERSION:-}"
+EFA_INSTALLER_VERSION="${EFA_INSTALLER_VERSION:-}"
+KERNEL="${KERNEL:-}"
+CUDA_VERSION="${CUDA_VERSION:-}"
+RECORDER_SYSROOT="${RECORDER_SYSROOT:-}"
 NUM_CORES="${NUM_CORES:-}"
 NUM_INSTANCES="${NUM_INSTANCES:-}"
 CORES_PER_NODE="${CORES_PER_NODE:-}"
@@ -186,6 +192,22 @@ OPTIONS
                               warmup_iterations and timed_iterations; under
                               those names another value is left out, with a
                               WARN.
+
+  Software stack (read on the node, unless set in the environment):
+    CLUSTER_PLATFORM          ParallelCluster or PCS (from the node's files).
+    PC_VERSION                The version of that software: ParallelCluster's,
+                              or the AWS PCS agent's. Set it or
+                              CLUSTER_PLATFORM, and the node is read for
+                              neither.
+    EFA_INSTALLER_VERSION     The EFA installer's version (the efa: entry of
+                              libraries is the EFA provider's).
+    KERNEL                    The kernel release (uname -r, on Linux).
+    CUDA_VERSION              The CUDA toolkit's version (nvcc --version).
+    RECORDER_SYSROOT          For tests: a directory put before the paths of the
+                              node's files.
+    A value set in another form is left out, with a WARN, and the node is not
+    read for it. To replay a run on another host, set them: otherwise that
+    host's are recorded.
 
   Behavior:
     --put                     Force the DynamoDB put-item (error out if it fails).
@@ -431,6 +453,54 @@ elif [ -n "$_mpiv" ]; then
 fi
 LIBFABRIC_VERSION="$(fi_info --version 2>/dev/null | awk '/libfabric:/ {print $2; exit}')"
 EFA_VERSION="$(fi_info -p efa -t FI_EP_RDM 2>/dev/null | awk '/version:/ {print $2; exit}')"
+# The software stack: CLUSTER_PLATFORM, PC_VERSION, EFA_INSTALLER_VERSION, KERNEL and CUDA_VERSION as given, else
+# read on the node: the cluster software (ParallelCluster, or the AWS PCS agent) and its version, the EFA installer's
+# version (the efa: entry of libraries is the EFA provider's), the kernel release and the CUDA toolkit's version
+# (nvcc's, never the driver's). A given value of another form is left out with a WARN, and the node is not read for
+# it; the cluster software and its version go together (set either, and the node is read for neither). A node read
+# of another form gives nothing. The node's files are read under RECORDER_SYSROOT (empty but for tests).
+_stack_form() {   # _stack_form <field> <value> <regex> <what>: 0 when the value has that form, else 1 and a WARN
+    if ( LC_ALL=C; [[ "$2" =~ $3 ]] ); then return 0; fi
+    echo "WARN: $1: '$2' is not $4; left out." >&2; return 1
+}
+_version_form='^[0-9][A-Za-z0-9._+-]{0,31}$'
+_kernel_form='^[0-9][A-Za-z0-9._+~-]{0,63}$'
+if [ -n "${CLUSTER_PLATFORM}${PC_VERSION}" ]; then
+    if [ -n "$CLUSTER_PLATFORM" ]; then
+        _stack_form cluster_platform "$CLUSTER_PLATFORM" '^[A-Za-z0-9._-]{1,32}$' "a platform name" || CLUSTER_PLATFORM=""
+    fi
+    if [ -n "$PC_VERSION" ]; then
+        _stack_form pc_version "$PC_VERSION" "$_version_form" "a version" || PC_VERSION=""
+    fi
+else
+    if [ -f "${RECORDER_SYSROOT}/opt/parallelcluster/.bootstrapped" ]; then
+        CLUSTER_PLATFORM="ParallelCluster"
+        PC_VERSION="$(grep -oE '[0-9]+\.[0-9]+\.[0-9]+' "${RECORDER_SYSROOT}/opt/parallelcluster/.bootstrapped" 2>/dev/null | head -1)"
+    elif [ -f "${RECORDER_SYSROOT}/opt/aws/pcs/version" ]; then
+        CLUSTER_PLATFORM="PCS"
+        PC_VERSION="$(grep -m1 -E '^[[:space:]]*(export[[:space:]]+)?AGENT_VERSION=' "${RECORDER_SYSROOT}/opt/aws/pcs/version" 2>/dev/null \
+            | sed -E "s/^[^=]*=//; s/^[\"']//; s/[\"'[:space:]].*$//")"
+    fi
+    ( LC_ALL=C; [[ "$PC_VERSION" =~ $_version_form ]] ) || PC_VERSION=""
+fi
+if [ -n "$EFA_INSTALLER_VERSION" ]; then
+    _stack_form efa_installer_version "$EFA_INSTALLER_VERSION" "$_version_form" "a version" || EFA_INSTALLER_VERSION=""
+else
+    EFA_INSTALLER_VERSION="$(grep -oE 'EFA installer version: *[^ ]+' "${RECORDER_SYSROOT}/opt/amazon/efa_installed_packages" 2>/dev/null | awk '{print $NF}' | head -1)"
+    ( LC_ALL=C; [[ "$EFA_INSTALLER_VERSION" =~ $_version_form ]] ) || EFA_INSTALLER_VERSION=""
+fi
+if [ -n "$KERNEL" ]; then
+    _stack_form kernel "$KERNEL" "$_kernel_form" "a kernel release" || KERNEL=""
+elif [ "$(uname -s 2>/dev/null)" = "Linux" ]; then
+    KERNEL="$(uname -r 2>/dev/null)"
+    ( LC_ALL=C; [[ "$KERNEL" =~ $_kernel_form ]] ) || KERNEL=""
+fi
+if [ -n "$CUDA_VERSION" ]; then
+    _stack_form cuda_version "$CUDA_VERSION" "$_version_form" "a version" || CUDA_VERSION=""
+elif command -v nvcc >/dev/null 2>&1; then
+    CUDA_VERSION="$(nvcc --version 2>/dev/null | awk '/release/ {print $(NF-1); exit}' | tr -d ',')"
+    ( LC_ALL=C; [[ "$CUDA_VERSION" =~ ^[0-9]+([.][0-9]+)+$ ]] ) || CUDA_VERSION=""
+fi
 
 # --- Fallback: recover Fluent result metrics from the solver log -------------
 # When a value wasn't supplied (flag or env), parse it from the Fluent solver
@@ -573,6 +643,15 @@ _region_char=0
 for _pair in "${EXTRA_CHARS[@]:-}"; do case "$_pair" in region=?*) _region_char=1;; esac; done
 [ "$_region_char" -eq 1 ] || add_s "region" "$RUN_REGION"
 add_s "operating_system"     "$OPERATING_SYSTEM"
+# The software stack. A --char or --metric of one of these names given by the caller (not empty) wins: the item
+# holds each name once.
+_stack_given=" "
+for _pair in "${EXTRA_CHARS[@]:-}" "${EXTRA_METRICS[@]:-}"; do case "$_pair" in ?*=?*) _stack_given+="${_pair%%=*} ";; esac; done
+case "$_stack_given" in *" cluster_platform "*) ;; *) add_s "cluster_platform" "$CLUSTER_PLATFORM";; esac
+case "$_stack_given" in *" pc_version "*) ;; *) add_s "pc_version" "$PC_VERSION";; esac
+case "$_stack_given" in *" efa_installer_version "*) ;; *) add_s "efa_installer_version" "$EFA_INSTALLER_VERSION";; esac
+case "$_stack_given" in *" kernel "*) ;; *) add_s "kernel" "$KERNEL";; esac
+case "$_stack_given" in *" cuda_version "*) ;; *) add_s "cuda_version" "$CUDA_VERSION";; esac
 add_n "num_cores"            "$NUM_CORES"
 add_n "num_instances"        "$NUM_INSTANCES"
 add_n "cores_per_node"       "$CORES_PER_NODE"
