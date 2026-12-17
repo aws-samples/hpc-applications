@@ -86,7 +86,8 @@ declare -a EXTRA_METRICS=()
 declare -a EXTRA_CHARS=()
 
 usage() {
-    sed -n '2,54p' "$0" | sed 's/^# \{0,1\}//'
+    # The header comment: line 2 up to the first line that is not a comment.
+    awk 'NR == 1 { next } !/^#/ { exit } { print }' "$0" | sed 's/^# \{0,1\}//'
     cat <<'EOF'
 
 OPTIONS
