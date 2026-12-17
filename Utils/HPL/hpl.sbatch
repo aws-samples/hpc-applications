@@ -49,16 +49,30 @@
 # MPI setup + EFA settings
 # Intel MPI: exports must come before module loads so that
 # libfabric-aws picks up I_MPI_OFI_LIBRARY_INTERNAL=0
+# Open MPI: the module is loaded without a version, so the job takes the
+# node's release of that series, and prints the module it loaded.
 ############################################################
+loaded_module() {   # <name>: the loaded module <name> or <name>/<version>, or nothing
+    local rest="${LOADEDMODULES:-}:" m found=""
+    while [ -n "${rest}" ]; do
+        m="${rest%%:*}"; rest="${rest#*:}"
+        case "${m}" in "$1"|"$1"/*) found="${m}" ;; esac
+    done
+    printf '%s' "${found}"
+}
 case "${HPL_MPI}" in
     openmpi)
         module load openmpi
         module load libfabric-aws
+        OMPI_LOADED="$(loaded_module openmpi)"
+        echo "Open MPI module: ${OMPI_LOADED:-none loaded}"
         HPL_BIN="/fsx/HPL-OpenMPI/bin/Linux_AMD_OpenMPI/xhpl"
         ;;
     openmpi5)
-        module load openmpi5/5.0.8amzn1
+        module load openmpi5
         module load libfabric-aws
+        OMPI_LOADED="$(loaded_module openmpi5)"
+        echo "Open MPI module: ${OMPI_LOADED:-none loaded}"
         HPL_BIN="/fsx/HPL-OpenMPI5/bin/Linux_AMD_OpenMPI5/xhpl"
         ;;
     intelmpi)

@@ -63,7 +63,7 @@ NAMD_SRC_URL="${NAMD_SRC_URL:-}"
 
 CHARM_NET="mpi-linux-x86_64"          # Charm++ MPI backend (rides EFA via OpenMPI)
 CHARM_ARCH="${CHARM_NET}-smp"         # SMP: one process/node + worker threads
-OPENMPI_MODULE="${OPENMPI_MODULE:-openmpi/4.1.7}"
+OPENMPI_MODULE="${OPENMPI_MODULE:-openmpi}"   # no version: the node's release of Open MPI 4
 INSTALL_DIR="${BASE_DIR}/x86_64/${NAMD_VERSION}-${TARGET_CPU}"
 FFTW_PREFIX="${INSTALL_DIR}/fftw"   # static single-precision FFTW (self-contained on FSx)
 FFTW_VERSION="${FFTW_VERSION:-3.3.10}"
@@ -79,6 +79,14 @@ ENV_SCRIPT="${INSTALL_DIR}/namd-${NAMD_VERSION}-x86-env.sh"
 
 log()  { echo "[$(date +%H:%M:%S)] $*"; }
 fail() { echo "ERROR: $*" >&2; exit 1; }
+loaded_module() {   # <name>: the loaded module <name> or <name>/<version>, or nothing
+    local rest="${LOADEDMODULES:-}:" m found=""
+    while [ -n "${rest}" ]; do
+        m="${rest%%:*}"; rest="${rest#*:}"
+        case "${m}" in "$1"|"$1"/*) found="${m}" ;; esac
+    done
+    printf '%s' "${found}"
+}
 trap 'fail "build failed at line ${LINENO} (stage: ${STAGE:-unknown})"' ERR
 STAGE="init"
 
@@ -202,7 +210,13 @@ STAGE="charm++"
 cd "${BUILD_DIR}/${CHARM_DIR}"
 # The MPI backend needs mpicxx/mpicc in PATH. The system OpenMPI uses EFA via
 # its libfabric provider, so inter-node Charm++ traffic still rides EFA.
+# By default the module is loaded without a version, so the build takes the
+# node's release of Open MPI 4; the build prints the module it loaded, and
+# the env script's header names it.
 module load "${OPENMPI_MODULE}" libfabric-aws 2>/dev/null || true
+OMPI_LOADED="$(loaded_module "${OPENMPI_MODULE}")"
+[ -n "${OMPI_LOADED}" ] || fail "no ${OPENMPI_MODULE} module is loaded (module load ${OPENMPI_MODULE})"
+echo "Open MPI module: ${OMPI_LOADED}"
 command -v mpicxx >/dev/null 2>&1 || fail "mpicxx not in PATH (load ${OPENMPI_MODULE})"
 log "building Charm++ ${CHARM_NET} smp (MPI backend over $(mpicxx --showme:version 2>/dev/null | head -1 || echo OpenMPI))"
 ./build charm++ "${CHARM_NET}" smp --with-production \
@@ -256,6 +270,7 @@ STAGE="env-script"
 cat > "${ENV_SCRIPT}" <<EOF
 #!/bin/bash
 # NAMD ${NAMD_VERSION} — x86_64, target ${TARGET_CPU} (Charm++ ${CHARM_ARCH} over OpenMPI/EFA, NAMD arch ${NAMD_ARCH})
+# Built with the Open MPI module ${OMPI_LOADED}
 module load ${OPENMPI_MODULE} libfabric-aws 2>/dev/null || true
 export NAMD_ROOT="${INSTALL_DIR}"
 export PATH="\${NAMD_ROOT}/bin:\${PATH}"

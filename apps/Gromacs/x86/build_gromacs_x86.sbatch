@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build GROMACS for x86_64 (hpc8a / hpc7a) using GCC + system OpenMPI 4.1.7.
+# Build GROMACS for x86_64 (hpc8a / hpc7a) using GCC + the system OpenMPI 4.
 #
 # GROMACS is the workhorse open-source molecular dynamics package for
 # biomolecular simulation — proteins, lipids, nucleic acids, and condensed-
@@ -14,7 +14,7 @@
 #                                Used by the benchmark launcher when N==1.
 #
 #   2. Library_MPI (`gmx_mpi`):  multi-node, linked against the Amazon-provided
-#                                OpenMPI 4.1.7 at /opt/amazon/openmpi (so EFA
+#                                OpenMPI 4 at /opt/amazon/openmpi (so EFA
 #                                is automatic at runtime). Built from a CMake
 #                                tree configured with
 #                                  -DGMX_MPI=ON -DGMX_THREAD_MPI=OFF
@@ -160,9 +160,26 @@ echo "CMake:  $(cmake --version | head -1)"
 # Make OpenMPI visible at build time. CMake's FindMPI picks it up via the
 # loaded module's PATH/MPI_HOME. Only the Library_MPI variant uses it; the
 # Thread_MPI variant configures with GMX_MPI=OFF and ignores any MPI on PATH.
+# The module is loaded without a version, so the build takes the node's
+# release of Open MPI 4; the build prints the module it loaded, and the
+# Library_MPI env script names its version.
 # ---------------------------------------------------------------------------
-module load openmpi/4.1.7
+loaded_module() {   # <name>: the loaded module <name> or <name>/<version>, or nothing
+    local rest="${LOADEDMODULES:-}:" m found=""
+    while [ -n "${rest}" ]; do
+        m="${rest%%:*}"; rest="${rest#*:}"
+        case "${m}" in "$1"|"$1"/*) found="${m}" ;; esac
+    done
+    printf '%s' "${found}"
+}
+module load openmpi
 module load libfabric-aws
+OMPI_LOADED="$(loaded_module openmpi)"
+if [ -z "${OMPI_LOADED}" ]; then
+    echo "ERROR: no openmpi module is loaded (module load openmpi)" >&2
+    exit 1
+fi
+echo "Open MPI module: ${OMPI_LOADED}"
 OMPI_ROOT="${OPENMPI_ROOT:-/opt/amazon/openmpi}"
 MPIRUN_BIN="${OMPI_ROOT}/bin/mpirun"
 echo "OpenMPI:        $("${MPIRUN_BIN}" --version | head -1)"
@@ -269,7 +286,7 @@ echo "=== Smoke test: gmx --version (Thread_MPI) ==="
 TMPI_INSTALLED=1
 
 # ---------------------------------------------------------------------------
-# Variant 2: Library_MPI -> gmx_mpi (linked against OpenMPI 4.1.7)
+# Variant 2: Library_MPI -> gmx_mpi (linked against the loaded OpenMPI 4)
 # ---------------------------------------------------------------------------
 build_variant "ompi" "${INSTALL_OMPI}" \
     -DGMX_MPI=ON \
@@ -308,10 +325,10 @@ chmod +x "${ENV_SCRIPT_TMPI}"
 
 cat > "${ENV_SCRIPT_OMPI}" <<ENV
 #!/bin/bash
-# GROMACS ${GROMACS_TAG} — x86_64 Library_MPI variant (GCC + OpenMPI 4.1.7, ${TARGET_CPU})
+# GROMACS ${GROMACS_TAG} — x86_64 Library_MPI variant (GCC + OpenMPI ${OMPI_LOADED#*/}, ${TARGET_CPU})
 # Multi-node capable. Invoke gmx_mpi under mpirun.
 module purge
-module load openmpi/4.1.7
+module load openmpi
 module load libfabric-aws
 export GROMACS_ROOT="${INSTALL_OMPI}"
 export GROMACS_TAG="${GROMACS_TAG}"

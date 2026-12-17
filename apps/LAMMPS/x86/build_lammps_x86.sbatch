@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build LAMMPS for x86_64 (hpc8a / hpc7a) using GCC + system OpenMPI 4.1.7.
+# Build LAMMPS for x86_64 (hpc8a / hpc7a) using GCC + the system OpenMPI 4.
 #
 # LAMMPS is the Large-scale Atomic/Molecular Massively Parallel Simulator from
 # Sandia National Laboratories. It is the de-facto standard open-source
@@ -90,10 +90,26 @@ echo "CMake:  $(cmake --version | head -1)"
 
 # ---------------------------------------------------------------------------
 # Make OpenMPI visible at build time. CMake's FindMPI will pick it up via
-# the loaded module's PATH/MPI_HOME.
+# the loaded module's PATH/MPI_HOME. The module is loaded without a version,
+# so the build takes the node's release of Open MPI 4; the build prints the
+# module it loaded, and the env script names its version.
 # ---------------------------------------------------------------------------
-module load openmpi/4.1.7
+loaded_module() {   # <name>: the loaded module <name> or <name>/<version>, or nothing
+    local rest="${LOADEDMODULES:-}:" m found=""
+    while [ -n "${rest}" ]; do
+        m="${rest%%:*}"; rest="${rest#*:}"
+        case "${m}" in "$1"|"$1"/*) found="${m}" ;; esac
+    done
+    printf '%s' "${found}"
+}
+module load openmpi
 module load libfabric-aws
+OMPI_LOADED="$(loaded_module openmpi)"
+if [ -z "${OMPI_LOADED}" ]; then
+    echo "ERROR: no openmpi module is loaded (module load openmpi)" >&2
+    exit 1
+fi
+echo "Open MPI module: ${OMPI_LOADED}"
 OMPI_ROOT="${OPENMPI_ROOT:-/opt/amazon/openmpi}"
 echo "OpenMPI: $("${OMPI_ROOT}"/bin/mpirun --version | head -1)"
 echo "OpenMPI root: ${OMPI_ROOT}"
@@ -175,9 +191,9 @@ file "${LMP_BIN}"
 # ---------------------------------------------------------------------------
 cat > "${ENV_SCRIPT}" <<ENV
 #!/bin/bash
-# LAMMPS ${LAMMPS_TAG} — x86_64 (GCC + OpenMPI 4.1.7, ${TARGET_CPU})
+# LAMMPS ${LAMMPS_TAG} — x86_64 (GCC + OpenMPI ${OMPI_LOADED#*/}, ${TARGET_CPU})
 module purge
-module load openmpi/4.1.7
+module load openmpi
 module load libfabric-aws
 export LAMMPS_ROOT="${INSTALL_DIR}"
 export LAMMPS_TAG="${LAMMPS_TAG}"

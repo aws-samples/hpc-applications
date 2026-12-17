@@ -41,7 +41,7 @@ from hypothesis import assume, given, settings, strategies as st
 
 
 def env_script(arch: str, target: str, variant: str, ompi_version: int,
-               tag: str, install_dir: str) -> str:
+               tag: str, install_dir: str, loaded: str = "") -> str:
     """Mirror of the env-script heredocs in the GROMACS build scripts.
 
     Returns the full text the build script would write to
@@ -49,9 +49,12 @@ def env_script(arch: str, target: str, variant: str, ompi_version: int,
 
     The Thread_MPI variant has no MPI dependency and is byte-identical
     across architectures — only the comment header changes. The
-    Library_MPI variant prepends `module purge`, `module load
-    openmpi/<version>` (4.1.7 or 5.0.9), and `module load libfabric-aws`
-    so EFA is automatic at runtime.
+    Library_MPI variant prepends `module purge`, `module load openmpi`
+    (Open MPI 4) or `module load openmpi5` (Open MPI 5), with no version,
+    and `module load libfabric-aws` so EFA is automatic at runtime. Its
+    header names the version of `loaded`, the module the build found
+    loaded (`openmpi/4.1.8`, say): the text after its first `/`, as the
+    scripts' `${OMPI_LOADED#*/}` gives it.
     """
     if variant == "tmpi":
         header = (
@@ -63,12 +66,12 @@ def env_script(arch: str, target: str, variant: str, ompi_version: int,
         modules = ""
     elif variant == "ompi":
         if ompi_version == 5:
-            module_line = "module load openmpi/5.0.9"
+            module_line = "module load openmpi5"
         else:
-            module_line = "module load openmpi/4.1.7"
+            module_line = "module load openmpi"
         header = (
             f"# GROMACS {tag} — {arch} Library_MPI variant "
-            f"(GCC + OpenMPI {ompi_version}, {target})\n"
+            f"(GCC + OpenMPI {loaded.split('/', 1)[-1]}, {target})\n"
             "# Multi-node capable. Invoke gmx_mpi under mpirun.\n"
         )
         modules = dedent(f"""\
@@ -296,6 +299,10 @@ all_targets = st.sampled_from(
 )
 variants = st.sampled_from(["tmpi", "ompi"])
 ompi_versions = st.sampled_from([4, 5])
+# The version of the Open MPI module a build found loaded: any release of
+# the series the node offers ("4.1.7", "4.1.8", "5.0.9amzn1", ...).
+loaded_versions = st.from_regex(r"^[0-9]\.[0-9]{1,2}\.[0-9]{1,2}(amzn[0-9])?$",
+                                fullmatch=True)
 # GROMACS upstream tags look like "v2024.4", "v2024.5", "v2023.5"
 tags = st.from_regex(r"^v20[0-9]{2}\.[0-9]{1,2}$", fullmatch=True)
 models = st.sampled_from(["benchMEM", "benchPEP-h", "STMV", "RNAse"])
@@ -378,14 +385,17 @@ class TestEnvScriptGeneration:
 
     @settings(max_examples=100)
     @given(arch=archs, target=all_targets, variant=variants,
-           ompi_version=ompi_versions, tag=tags)
+           ompi_version=ompi_versions, tag=tags, version=loaded_versions)
     def test_env_script_correctness(self, arch, target, variant,
-                                    ompi_version, tag):
+                                    ompi_version, tag, version):
         """Verify the four (a)/(b)/(c)/(d) env-script invariants.
 
         For any valid (arch, target, variant, ompi_version, tag) tuple,
         the generated env script must contain:
-          (a) `module load openmpi/<version>` iff variant == "ompi"
+          (a) exactly one `module load openmpi` (Open MPI 4) or
+              `module load openmpi5` (Open MPI 5) line, with no version,
+              iff variant == "ompi", and a header naming the version
+              the build loaded
           (b) PATH export pointing at <install_dir>/bin
           (c) LD_LIBRARY_PATH export referencing both <install_dir>/lib
               and <install_dir>/lib64
@@ -395,42 +405,30 @@ class TestEnvScriptGeneration:
             f"/fsx/gromacs/{arch}-{target}"
             f"{'-ompi5' if ompi_version == 5 else ''}/{tag}/{variant}"
         )
+        series = "openmpi5" if ompi_version == 5 else "openmpi"
         text = env_script(arch, target, variant, ompi_version, tag,
-                          install_dir)
+                          install_dir, loaded=f"{series}/{version}")
 
-        # (a) module load openmpi/<version> iff variant == "ompi"
-        ompi_module_re = re.compile(r"^module load openmpi/\S+\s*$",
-                                    re.MULTILINE)
+        # (a) one unversioned openmpi or openmpi5 load iff variant == "ompi".
+        # Whole lines: "module load openmpi" is a prefix of
+        # "module load openmpi5", so a substring check cannot tell them apart.
+        ompi_load_re = re.compile(r"^module load (\S+)\s*$", re.MULTILINE)
+        ompi_lines = [name for name in ompi_load_re.findall(text)
+                      if name.split("/", 1)[0] in ("openmpi", "openmpi5")]
         if variant == "ompi":
-            expected_module = (
-                "module load openmpi/5.0.9" if ompi_version == 5
-                else "module load openmpi/4.1.7"
+            assert ompi_lines == [series], (
+                f"expected exactly one `module load {series}` line, "
+                f"got {ompi_lines!r}: {text!r}"
             )
-            assert expected_module in text, (
-                f"missing expected module-load line for ompi_version="
-                f"{ompi_version}: {text!r}"
-            )
-            # Exactly one openmpi module-load line is present.
-            ompi_lines = ompi_module_re.findall(text)
-            assert len(ompi_lines) == 1, (
-                f"expected exactly one `module load openmpi/...` line, "
-                f"got {len(ompi_lines)}: {ompi_lines!r}"
-            )
-            # The wrong version must NOT be loaded.
-            wrong_module = (
-                "module load openmpi/4.1.7" if ompi_version == 5
-                else "module load openmpi/5.0.9"
-            )
-            assert wrong_module not in text, (
-                f"unexpected wrong-version module-load line in script "
-                f"for ompi_version={ompi_version}: {text!r}"
+            assert f"(GCC + OpenMPI {version}, {target})" in text, (
+                f"header does not name the loaded version {version}: "
+                f"{text!r}"
             )
         else:
             # variant == "tmpi" — Thread_MPI must NOT load any openmpi
             # module since it has no MPI dependency.
-            assert not ompi_module_re.search(text), (
-                f"tmpi variant unexpectedly contains an "
-                f"`module load openmpi/...` line: {text!r}"
+            assert ompi_lines == [], (
+                f"tmpi variant unexpectedly loads {ompi_lines!r}: {text!r}"
             )
 
         # (b) PATH points at install_dir/bin via GROMACS_ROOT.

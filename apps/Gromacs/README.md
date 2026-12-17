@@ -25,9 +25,11 @@ From AWS runs of October 2026 on six instance types, with the benchmarks of the 
 
 ## Build Variants
 
+Each build script loads its Open MPI module without a version (`openmpi` for Open MPI 4, `openmpi5` for Open MPI 5), so it links the cluster's release of that series, and prints `Open MPI module: <module>/<version>`. Its Library_MPI env script loads the module the same way, and the env script's header comment names the version the build linked. Env scripts written by earlier versions of these scripts load `openmpi/4.1.7` or `openmpi5/5.0.9amzn1`: on a cluster with another release, rebuild, or change that line to `module load openmpi` or `module load openmpi5`.
+
 ### x86 — Thread_MPI + Library_MPI
 
-A single build script produces **both** variants in one job — two CMake trees, two installs, two env scripts. It targets AVX-512 with GCC + system OpenMPI 4.1.7; the same binary ran on every AVX-512 type measured here: hpc8a (Zen 5), hpc7a (Zen 4), m8a (Zen 5) and c8i (Intel Xeon 6):
+A single build script produces **both** variants in one job — two CMake trees, two installs, two env scripts. It targets AVX-512 with GCC + the system OpenMPI 4; the same binary ran on every AVX-512 type measured here: hpc8a (Zen 5), hpc7a (Zen 4), m8a (Zen 5) and c8i (Intel Xeon 6):
 
 ```bash
 sbatch x86/build_gromacs_x86.sbatch
@@ -37,7 +39,7 @@ sbatch x86/build_gromacs_x86.sbatch
 - Flags: `-O3 -march=x86-64-v4 -mtune=znver4 -DNDEBUG` (AVX-512, Zen 4/5 tuning)
 - SIMD: `-DGMX_SIMD=AVX_512`
 - FFT: in-tree FFTW3 via `-DGMX_BUILD_OWN_FFTW=ON`
-- MPI: system OpenMPI 4.1.7 at `/opt/amazon/openmpi` (EFA-enabled at runtime)
+- MPI: the system OpenMPI 4 at `/opt/amazon/openmpi` (EFA-enabled at runtime), from the `openmpi` module
 - Build time: ~25–30 minutes (both variants)
 
 Outputs:
@@ -77,19 +79,19 @@ sbatch -p m8g --ntasks-per-node=192 Arm/build_gromacs_arm.sbatch
 
 - Compiler: GCC 11.5 (system, AL2023)
 - CPU flags: `-mcpu=neoverse-v1` on Graviton3E, `-mcpu=neoverse-v2` on Graviton4
-- MPI: system OpenMPI 4.1.7 at `/opt/amazon/openmpi` (Graviton3E only) **or** OpenMPI 5.0.9 at `/opt/amazon/openmpi5` (default on Graviton3E, required on Graviton4)
+- MPI: the system OpenMPI 4 at `/opt/amazon/openmpi` (Graviton3E only) **or** OpenMPI 5 at `/opt/amazon/openmpi5` (default on Graviton3E, required on Graviton4), from the `openmpi` or `openmpi5` module
 - Build time: ~30–35 minutes (both variants)
 
 Outputs (the `-ompi5` install-dir suffix is present **iff** the Library_MPI variant linked against OpenMPI 5):
 
 | Target | OpenMPI | Binary | Install location | Env script |
 |--------|---------|--------|------------------|------------|
-| Graviton3E | 4.1.7 | `gmx` (Thread_MPI) | `/fsx/gromacs/aarch64-graviton3/<tag>/tmpi/bin/` | `gromacs-<tag>-tmpi-env.sh` |
-| Graviton3E | 4.1.7 | `gmx_mpi` (Library_MPI) | `/fsx/gromacs/aarch64-graviton3/<tag>/ompi/bin/` | `gromacs-<tag>-ompi-env.sh` |
-| Graviton3E | 5.0.9 | `gmx` (Thread_MPI) | `/fsx/gromacs/aarch64-graviton3-ompi5/<tag>/tmpi/bin/` | `gromacs-<tag>-tmpi-env.sh` |
-| Graviton3E | 5.0.9 | `gmx_mpi` (Library_MPI) | `/fsx/gromacs/aarch64-graviton3-ompi5/<tag>/ompi/bin/` | `gromacs-<tag>-ompi5-env.sh` |
-| Graviton4 | 5.0.9 | `gmx` (Thread_MPI) | `/fsx/gromacs/aarch64-graviton4-ompi5/<tag>/tmpi/bin/` | `gromacs-<tag>-tmpi-env.sh` |
-| Graviton4 | 5.0.9 | `gmx_mpi` (Library_MPI) | `/fsx/gromacs/aarch64-graviton4-ompi5/<tag>/ompi/bin/` | `gromacs-<tag>-ompi5-env.sh` |
+| Graviton3E | 4 | `gmx` (Thread_MPI) | `/fsx/gromacs/aarch64-graviton3/<tag>/tmpi/bin/` | `gromacs-<tag>-tmpi-env.sh` |
+| Graviton3E | 4 | `gmx_mpi` (Library_MPI) | `/fsx/gromacs/aarch64-graviton3/<tag>/ompi/bin/` | `gromacs-<tag>-ompi-env.sh` |
+| Graviton3E | 5 | `gmx` (Thread_MPI) | `/fsx/gromacs/aarch64-graviton3-ompi5/<tag>/tmpi/bin/` | `gromacs-<tag>-tmpi-env.sh` |
+| Graviton3E | 5 | `gmx_mpi` (Library_MPI) | `/fsx/gromacs/aarch64-graviton3-ompi5/<tag>/ompi/bin/` | `gromacs-<tag>-ompi5-env.sh` |
+| Graviton4 | 5 | `gmx` (Thread_MPI) | `/fsx/gromacs/aarch64-graviton4-ompi5/<tag>/tmpi/bin/` | `gromacs-<tag>-tmpi-env.sh` |
+| Graviton4 | 5 | `gmx_mpi` (Library_MPI) | `/fsx/gromacs/aarch64-graviton4-ompi5/<tag>/ompi/bin/` | `gromacs-<tag>-ompi5-env.sh` |
 
 Graviton4 + OpenMPI 4 is **rejected at submit time** — OpenMPI 4.1.7 cannot scale to 192 EFA endpoints/node on Neoverse V2. Pass `OMPI_VERSION=5` (the default) or omit it entirely on m8g.
 
@@ -126,7 +128,7 @@ OMPI_VERSION=5 sbatch GPU/build_gromacs_gpu.sbatch
 - Compiler: GCC 14 (AL2023 `gcc14`) + `nvcc` from CUDA 13 on PATH (>= 13 required)
 - Host flags: `-O3 -march=native -DNDEBUG` (host SIMD auto-detected from `/proc/cpuinfo`)
 - CUDA flags: `-DGMX_GPU=CUDA -DGMX_CUDA_TARGET_SM="<89|90|120>" -DCMAKE_CUDA_FLAGS=--use_fast_math -DGMX_RELAXED_DOUBLE_PRECISION=OFF` (SM chosen per detected GPU family)
-- MPI: system OpenMPI 4.1.7 at `/opt/amazon/openmpi` (default) **or** OpenMPI 5.0.9 at `/opt/amazon/openmpi5` (set `OMPI_VERSION=5`)
+- MPI: the system OpenMPI 4 at `/opt/amazon/openmpi` (default) **or** OpenMPI 5 at `/opt/amazon/openmpi5` (set `OMPI_VERSION=5`), from the `openmpi` or `openmpi5` module
 - Build time: ~30–40 minutes (both variants, dominated by `nvcc`)
 
 The build probes the linked OpenMPI for CUDA-aware support (`ompi_info | grep mpi_built_with_cuda_support`) and emits one of two comments at the top of the generated `*-ompi[5]-env.sh` so the launcher and any human reading the env file knows whether inter-GPU collectives go through CUDA-aware MPI or fall back to NCCL:

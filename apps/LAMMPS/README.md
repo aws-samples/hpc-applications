@@ -11,7 +11,7 @@ LAMMPS is a single-binary code: one executable (`lmp`) covers serial, MPI, OpenM
 
 ## x86 build
 
-A single build script targets hpc8a (Zen5) and hpc7a (Zen4) — both AMD EPYC with AVX-512 — using GCC + system OpenMPI 4.1.7:
+A single build script targets hpc8a (Zen5) and hpc7a (Zen4) — both AMD EPYC with AVX-512 — using GCC + the system OpenMPI 4:
 
 ```bash
 sbatch x86/build_lammps_x86.sbatch
@@ -19,10 +19,12 @@ sbatch x86/build_lammps_x86.sbatch
 
 - Compiler: GCC 11.5 (system, AL2023)
 - Flags: `-O3 -march=x86-64-v4 -mtune=znver4 -DNDEBUG` (AVX-512, Zen 4/5 tuning)
-- MPI: system OpenMPI 4.1.7 at `/opt/amazon/openmpi` (EFA-enabled at runtime)
+- MPI: the system OpenMPI 4 at `/opt/amazon/openmpi` (EFA-enabled at runtime), from the `openmpi` module
 - Install location: `/fsx/lammps/x86_64/<tag>/`
 - Environment script: `/fsx/lammps/x86_64/lammps-<tag>-env.sh`
 - Build time: ~10 minutes
+
+The build loads `openmpi` without a version, so it links the cluster's Open MPI 4 release, and prints `Open MPI module: openmpi/<version>`. The environment script loads `openmpi` the same way, and its header comment names the version the build linked. An environment script written by an earlier version of this script loads `openmpi/4.1.7`: on a cluster with another Open MPI 4 release, rebuild, or change that line to `module load openmpi`.
 
 GCC 11.5 doesn't know `znver5`, so Zen 5 (hpc8a) is compiled with `-mtune=znver4` — AVX-512 is still emitted and the binary runs at full speed on Zen 5. We only miss a handful of Zen 5-only scheduling tweaks.
 
@@ -45,8 +47,8 @@ A single build script targets both Graviton generations. The generation is auto-
 
 Two `OMPI_VERSION` knobs are supported, mirroring the OpenRadioss and OpenFOAM conventions:
 
-- `OMPI_VERSION=4` (default) — builds against system OpenMPI 4.1.7 at `/opt/amazon/openmpi`, for Graviton3E at full density (64 ranks/node). At Graviton4's 192 ranks/node it reaches an EFA endpoint limit, so use `OMPI_VERSION=5` there.
-- `OMPI_VERSION=5` — builds against system OpenMPI 5.0.9 at `/opt/amazon/openmpi5`. Handles full-density EFA on both platforms. **Use this for Graviton4.**
+- `OMPI_VERSION=4` (default) — builds against the system OpenMPI 4 at `/opt/amazon/openmpi` (the `openmpi` module), for Graviton3E at full density (64 ranks/node). At Graviton4's 192 ranks/node it reaches an EFA endpoint limit, so use `OMPI_VERSION=5` there.
+- `OMPI_VERSION=5` — builds against the system OpenMPI 5 at `/opt/amazon/openmpi5` (the `openmpi5` module). Handles full-density EFA on both platforms. **Use this for Graviton4.**
 
 ```bash
 # Graviton3E (hpc7g.16xlarge, 64 cores) — OpenMPI 4 default
@@ -62,9 +64,11 @@ Install locations (named after the detected target + OpenMPI generation):
 
 | Target | OpenMPI | Install prefix | Env script |
 |--------|---------|----------------|------------|
-| Graviton3E | 4.1.7 | `/fsx/lammps/aarch64-graviton3` | `aarch64-graviton3/lammps-<tag>-env.sh` |
-| Graviton3E | 5.0.9 | `/fsx/lammps/aarch64-graviton3-ompi5` | `aarch64-graviton3-ompi5/lammps-<tag>-ompi5-env.sh` |
-| Graviton4 | 5.0.9 | `/fsx/lammps/aarch64-graviton4-ompi5` | `aarch64-graviton4-ompi5/lammps-<tag>-ompi5-env.sh` |
+| Graviton3E | 4 | `/fsx/lammps/aarch64-graviton3` | `aarch64-graviton3/lammps-<tag>-env.sh` |
+| Graviton3E | 5 | `/fsx/lammps/aarch64-graviton3-ompi5` | `aarch64-graviton3-ompi5/lammps-<tag>-ompi5-env.sh` |
+| Graviton4 | 5 | `/fsx/lammps/aarch64-graviton4-ompi5` | `aarch64-graviton4-ompi5/lammps-<tag>-ompi5-env.sh` |
+
+The build loads `openmpi` or `openmpi5` without a version, so it links the cluster's release of that series, and prints `Open MPI module: <module>/<version>`. The environment script loads the module the same way, and its header comment names the version the build linked. An environment script written by an earlier version of this script loads `openmpi/4.1.7` or `openmpi5/5.0.9amzn1`: on a cluster with another release, rebuild, or change that line to `module load openmpi` or `module load openmpi5`.
 
 Override in the job's environment (`VAR=value sbatch ...`):
 

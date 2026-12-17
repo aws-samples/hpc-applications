@@ -32,10 +32,12 @@ OPENRADIOSS_REPO=/path/to/OpenRadioss sbatch x86/build_openradioss_x86.sbatch
 
 - Compiler: GCC 11.5 (gfortran/gcc, system)
 - Flags: `-O3 -march=x86-64-v4 -mtune=znver4` (AVX-512, Zen 4/5 tuning)
-- MPI: system OpenMPI 4.1.7 at `/opt/amazon/openmpi` (EFA-enabled)
+- MPI: the system OpenMPI 4 at `/opt/amazon/openmpi` (EFA-enabled), from the `openmpi` module
 - Install location: `/fsx/openradioss/x86_64/latest-20260319`
 - Environment script: `/fsx/openradioss/x86_64/openradioss-latest-20260319-env.sh`
 - Build time: ~30 minutes
+
+The build loads `openmpi` without a version, so it links the cluster's Open MPI 4 release, and prints `Open MPI module: openmpi/<version>`. The environment script loads `openmpi` the same way, and its header comment names the version the build linked. An environment script written by an earlier version of this script loads `openmpi/4.1.7`: on a cluster with another Open MPI 4 release, rebuild, or change that line to `module load openmpi`.
 
 Override in the job's environment (`VAR=value sbatch ...`):
 
@@ -60,8 +62,8 @@ Upstream ships two Arm build targets: `linuxa64` (Arm Compiler for Linux / ArmFl
 
 Two `OMPI_VERSION` knobs are supported:
 
-- `OMPI_VERSION=4` (default) — builds against the system OpenMPI 4.1.7 at `/opt/amazon/openmpi`. Works cleanly on Graviton3E at full density (64 ranks/node). On Graviton4 at 192 ranks/node it hits an EFA endpoint exhaustion limit and fails to start.
-- `OMPI_VERSION=5` — builds against the system OpenMPI 5.0.9 at `/opt/amazon/openmpi5`. Handles full-density EFA on both platforms. **Use this for Graviton4.**
+- `OMPI_VERSION=4` (default) — builds against the system OpenMPI 4 at `/opt/amazon/openmpi` (the `openmpi` module), for Graviton3E at full density (64 ranks/node). At Graviton4's 192 ranks/node it reaches an EFA endpoint limit, so use `OMPI_VERSION=5` there.
+- `OMPI_VERSION=5` — builds against the system OpenMPI 5 at `/opt/amazon/openmpi5` (the `openmpi5` module). Handles full-density EFA on both platforms. **Use this for Graviton4.**
 
 ```bash
 # Graviton3E (hpc7g.16xlarge, 64 cores) — OpenMPI 4 (the default)
@@ -75,9 +77,11 @@ Install locations (named after the detected target + OpenMPI generation):
 
 | Target | OpenMPI | Install prefix | Env script |
 |--------|---------|----------------|------------|
-| Graviton3E | 4.1.7 | `/fsx/openradioss/aarch64-graviton3` | `aarch64-graviton3/openradioss-latest-20260319-env.sh` |
-| Graviton3E | 5.0.9 | `/fsx/openradioss/aarch64-graviton3-ompi5` | `aarch64-graviton3-ompi5/openradioss-latest-20260319-ompi5-env.sh` |
-| Graviton4 | 5.0.9 | `/fsx/openradioss/aarch64-graviton4-ompi5` | `aarch64-graviton4-ompi5/openradioss-latest-20260319-ompi5-env.sh` |
+| Graviton3E | 4 | `/fsx/openradioss/aarch64-graviton3` | `aarch64-graviton3/openradioss-latest-20260319-env.sh` |
+| Graviton3E | 5 | `/fsx/openradioss/aarch64-graviton3-ompi5` | `aarch64-graviton3-ompi5/openradioss-latest-20260319-ompi5-env.sh` |
+| Graviton4 | 5 | `/fsx/openradioss/aarch64-graviton4-ompi5` | `aarch64-graviton4-ompi5/openradioss-latest-20260319-ompi5-env.sh` |
+
+The build loads `openmpi` or `openmpi5` without a version, so it links the cluster's release of that series, and prints `Open MPI module: <module>/<version>`. The environment script loads the module the same way, and its header comment names the version the build linked. An environment script written by an earlier version of this script loads `openmpi/4.1.7` or `openmpi5/5.0.9amzn1`: on a cluster with another release, rebuild, or change that line to `module load openmpi` or `module load openmpi5`.
 
 Override in the job's environment (`VAR=value sbatch ...`):
 
