@@ -87,6 +87,57 @@ VALUES = {**GPU_VALUES, **CPU_VALUES}
 # On-Demand list price in US East (Ohio), AWS Price List, read 2026-12-15 (p6-b200 2026-12-16), per instance-hour
 # relative to the vendor's baseline type (p5.48xlarge, hpc7a.96xlarge) = 1.0
 PRICES = {'p5': 1.0, 'p6-b200': 2.07, 'g7e': 0.602186, 'hpc7a': 1.0, 'hpc8a': 1.1}
+# Multi-node GPU runs: MULTI[platform][(mesh, nodes, arm)] = [throughput of r1-r3], 8 ranks per node, one per GPU,
+# relative to the same NVIDIA reference as GPU_VALUES. The 1-node baseline of each platform is its single-node run
+# on 8 GPUs in GPU_VALUES.
+MULTI = {
+    'p5': {
+        ('128x128x128', 2, 'ofi-ca'): [13.366452, 13.390002, 13.341552],
+        ('128x128x128', 2, 'ofi-std'): [5.097027, 5.066688, 5.058931],
+        ('128x128x128', 4, 'ofi-ca'): [21.843149, 20.731135, 20.646851],
+        ('128x128x128', 4, 'ofi-std'): [8.424259, 8.402372, 8.393707],
+        ('96x96x1536', 2, 'ofi-ca'): [15.214957, 15.132419, 15.073818],
+        ('96x96x1536', 2, 'ofi-std'): [12.537404, 12.625338, 12.646141],
+        ('96x96x3072', 4, 'ofi-ca'): [29.749140, 29.556781, 30.097701],
+        ('96x96x3072', 4, 'ofi-std'): [24.102923, 23.671175, 23.789582],
+    },
+    'p6-b200': {
+        ('128x128x128', 2, 'ofi-ca'): [22.268922, 22.309693, 22.347350],
+        ('128x128x128', 2, 'ofi-std'): [10.476282, 10.459591, 10.500249],
+        ('96x96x1536', 2, 'ofi-ca'): [22.457861, 22.486291, 22.511840],
+        ('96x96x1536', 2, 'ofi-std'): [20.832560, 20.749158, 20.804986],
+    },
+    'g7e': {
+        ('128x128x128', 2, 'ofi-ca'): [1.911877, 1.912156, 1.905350],
+        ('128x128x128', 2, 'ofi-std'): [6.169282, 6.180451, 6.202324],
+        ('128x128x128', 4, 'ofi-ca'): [3.757862, 3.777329, 3.704483],
+        ('128x128x128', 4, 'ofi-std'): [10.718411, 10.372981, 9.412331],
+        ('96x96x1536', 2, 'ofi-ca'): [4.876094, 4.887925, 4.908216],
+        ('96x96x1536', 2, 'ofi-std'): [8.410813, 8.389512, 8.425487],
+        ('96x96x3072', 4, 'ofi-ca'): [9.448438, 9.429605, 9.972384],
+        ('96x96x3072', 4, 'ofi-std'): [16.834857, 16.818053, 14.700884],
+    },
+}
+# arm -> (name, colour, marker, cuda-aware?)
+ARMS = {
+    'ofi-ca': ('OFI pinned, cuda-aware', '#F28E2B', 's', True),
+    'ofi-std': ('OFI pinned, standard (host-staged)', '#59A14F', '^', False),
+}
+MULTI_ARMS = {'p5': ('ofi-ca', 'ofi-std'), 'p6-b200': ('ofi-ca', 'ofi-std'), 'g7e': ('ofi-std', 'ofi-ca')}
+ONE_NODE_CA = {'p5': True, 'p6-b200': True, 'g7e': False}  # mpi-type of the single-node runs
+MULTI_WEAK = {2: '96x96x1536', 4: '96x96x3072'}
+# Pinned-kernel check at 128^3 (gimmik-nkerns = cublas-nkerns = 1) against the first OFI host-staged run, per
+# (platform, nodes, arm), and on the weak box where it was run
+CHECK = {
+    ('p5', 2): {'ofi-std': 'reference; repeat bitwise equal', 'ofi-ca': 'bitwise equal to the reference'},
+    ('p5', 4): {'ofi-std': 'reference; repeat bitwise equal', 'ofi-ca': 'bitwise equal to the reference'},
+    ('p6-b200', 2): {'ofi-std': 'reference; repeat bitwise equal', 'ofi-ca': 'bitwise equal to the reference'},
+    ('g7e', 2): {'ofi-std': 'reference; repeat bitwise equal',
+                 'ofi-ca': 'differs from the reference and between its 2 runs'},
+    ('g7e', 4): {'ofi-std': 'not repeatable: no 2 of 4 runs bitwise equal',
+                 'ofi-ca': 'differs from the first host-staged run (1 run)'},
+}
+CHECK_WEAK = {'p5': True, 'p6-b200': True, 'g7e': False}
 STRONG = '128x128x128'
 WEAK = {1: '96x96x96', 2: '96x96x192', 4: '96x96x384', 8: '96x96x768'}
 WEAK_CPU = {1: '96x96x192', 2: '96x96x384', 4: '96x96x768'}
@@ -184,6 +235,32 @@ def price_table(plats, base, keys, unit):
     return out
 
 
+def multi_table(p):
+    """Multi-node runs of one GPU type: each arm against the same type's single-node run on 8 GPUs (1 node), and
+    against OFI pinned host-staged at the same node count. Efficiency only where the arm's mpi-type is the
+    single-node run's."""
+    cols = ['Mesh', 'Nodes (GPUs)', 'Arm', 'Throughput vs 1 node, mean [min, max] (n)', 'Efficiency',
+            'vs OFI host-staged, same nodes', 'Pinned-kernel check']
+    out = header(cols, ['l', 'r', 'l', 'l', 'r', 'r', 'l'])
+    one = 'cuda-aware over NVLink' if ONE_NODE_CA[p] else 'standard (host-staged)'
+    for strong_case in (True, False):
+        base = VALUES[p][(STRONG, 8)] if strong_case else VALUES[p][(WEAK[8], 8)]
+        out.append(row([mesh_name(STRONG if strong_case else WEAK[8]), '1 (8)', f'single node, {one}',
+                        fmt(rel(base, base)), '1.00', '', '']))
+        for n in (2, 4):
+            mesh = STRONG if strong_case else MULTI_WEAK[n]
+            for arm in MULTI_ARMS[p]:
+                key = (mesh, n, arm)
+                if key not in MULTI[p]:
+                    continue
+                r = rel(MULTI[p][key], base)
+                eff = f'{r[0] / n:.2f}' if ARMS[arm][3] == ONE_NODE_CA[p] else ''
+                vs = stat(MULTI[p][key])[0] / stat(MULTI[p][(mesh, n, 'ofi-std')])[0]
+                chk = CHECK[(p, n)][arm] if strong_case or CHECK_WEAK[p] else 'checked at 128^3 only'
+                out.append(row([mesh_name(mesh), f'{n} ({8 * n})', ARMS[arm][0], fmt(r), eff, f'{vs:.2f}', chk]))
+    return out
+
+
 def tables():
     """README heading -> the table lines that follow it."""
     t = {'#### GPU instances, relative to p5.48xlarge (8x H100)': gpu_instance_table(),
@@ -195,6 +272,8 @@ def tables():
                          [(WEAK_CPU[n], n) for n in (1, 2, 4)], 'Nodes')}
     for p in GPUS + CPUS:
         t[f'#### Scaling on {STYLE[p][0]}'] = scaling_table(p)
+    for p in MULTI:
+        t[f'#### Across nodes on {STYLE[p][0]}'] = multi_table(p)
     return t
 
 
@@ -361,6 +440,59 @@ def instance(fname, vendor):
     save(fig, fname, 0.1)
 
 
+def multinode(fname):
+    """One panel per GPU type and case: throughput of each arm against the type's single-node run on 8 GPUs."""
+    plats = ('p5', 'p6-b200', 'g7e')
+    fig, axes = plt.subplots(2, 3, figsize=(15, 10.5), sharex=True)
+    for ci, strong_case in enumerate((True, False)):
+        for pi, p in enumerate(plats):
+            ax = axes[ci][pi]
+            base = VALUES[p][(STRONG, 8)] if strong_case else VALUES[p][(WEAK[8], 8)]
+            arms = [a for a in MULTI_ARMS[p] if ARMS[a][3] == ONE_NODE_CA[p] or p != 'g7e']
+            nodes = sorted({k[1] for k in MULTI[p]})
+            ax.plot([1, 4], [1, 4], ':', color='gray', linewidth=1.2, zorder=1, label='ideal scaling from 1 node')
+            ax.plot([1], [1], marker='*', markersize=13, color='black', linestyle='none', zorder=4,
+                    label='1 node, ' + ('cuda-aware over NVLink' if ONE_NODE_CA[p] else 'host-staged') + ', n=3')
+            for arm in arms:
+                name, colour, marker, _ = ARMS[arm]
+                xs = [n for n in nodes if ((STRONG if strong_case else MULTI_WEAK[n]), n, arm) in MULTI[p]]
+                st = [rel(MULTI[p][((STRONG if strong_case else MULTI_WEAK[n]), n, arm)], base) for n in xs]
+                ms = [x[0] for x in st]
+                ax.plot(xs, ms, '-', color=colour, linewidth=1.5, zorder=2, label=f'{name}, n=3 per point')
+                ax.errorbar(xs, ms, yerr=[[m - x[1] for m, x in zip(ms, st)], [x[2] - m for m, x in zip(ms, st)]],
+                            fmt=marker, markersize=7, color=colour, capsize=4, elinewidth=1.2, zorder=3)
+                end_label(ax, xs[-1], ms[-1], f'{ms[-1]:.2f}', colour, dy={'ofi-ca': 7, 'ofi-std': -7}.get(arm, 0))
+            if p == 'g7e':
+                ax.text(0.98, 0.04, 'g7e: cuda-aware arms left out (not repeatable);\n'
+                        'at 4 nodes no arm repeats bit for bit', transform=ax.transAxes, ha='right', va='bottom',
+                        fontsize=8, style='italic', color='dimgray')
+            ax.set_xscale('log', base=2)
+            ax.xaxis.set_major_locator(FixedLocator([1, 2, 4]))
+            ax.xaxis.set_minor_locator(NullLocator())
+            ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: f'{int(v)}'))
+            ax.set_xlim(0.85, 6)
+            ax.set_ylim(0, 5.9)
+            ax.yaxis.set_major_locator(FixedLocator([0, 1, 2, 3, 4]))
+            ax.grid(True, which='major', linestyle='--', alpha=0.5)
+            ax.set_title(f'{STYLE[p][0]}: ' + ('128^3' if strong_case else 'one 96^3 block per GPU'), fontsize=11)
+            if pi == 0:
+                ax.set_ylabel('Throughput vs 1 node of the same type (= 1.00)')
+            if ci == 1:
+                ax.set_xlabel('Number of nodes (8 GPUs each)')
+            ax.legend(loc='upper left', fontsize=7.5)
+    fig.suptitle('PyFR 3.1, TGV across GPU nodes: each type against its own single node', fontsize=13,
+                 fontweight='bold')
+    notes(fig, ['Top: 128^3 at every node count (strong scaling). Bottom: 96 x 96 x 768k for k nodes (weak scaling). '
+                'Each panel against its own type\'s 1-node run; the panels are not compared with each other.',
+                'Filled markers: mean of 3 runs (r1-r3, n=3); whiskers: min-max of the runs; star: the single-node '
+                'run on 8 GPUs. Pinned: each rank on its GPU\'s nearest EFA cards (FI_EFA_IFACE).',
+                'Spot, December 2026: p5 in ap-southeast-2 (cluster placement group), p6-b200 in ap-south-1 and g7e '
+                'in us-east-2 (no placement group). PyFR 3.1, order 3, FP32.'])
+    fig.tight_layout(rect=(0, 0.07, 1, 1))
+    fig.savefig(os.path.join(HERE, fname), dpi=DPI, bbox_inches='tight')
+    plt.close(fig)
+
+
 if __name__ == '__main__':
     computed = tables()
     if '--tables' in sys.argv[1:]:
@@ -376,4 +508,5 @@ if __name__ == '__main__':
         instance(f'pyfr-instance-{vendor}.png', vendor)
         strong(f'pyfr-strong-scaling-{vendor}.png', vendor)
         weak(f'pyfr-weak-scaling-{vendor}.png', vendor)
+    multinode('pyfr-multinode.png')
     print('README tables match; wrote', ', '.join(f for f in sorted(os.listdir(HERE)) if f.endswith('.png')))

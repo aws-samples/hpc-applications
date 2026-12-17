@@ -17,6 +17,8 @@ From December 2026 runs on AWS of the Taylor-Green vortex benchmark below (PyFR 
 - **GPU price/performance.** At On-Demand list prices in US East (Ohio), throughput per dollar on 8 GPUs was 0.72-0.79 (p6-b200) and 0.81-0.92 (g7e) of the p5's = 1.00.
 - **CPU price/performance.** At On-Demand list prices in US East (Ohio), hpc8a gave 1.21-1.26 of hpc7a's throughput per dollar = 1.00 at the same node count, on every case but the one-node box (0.98; see the hpc8a note).
 - **GPU transport.** Use `mpi-type = cuda-aware` on p5 and p6-b200 (Open MPI 5 `pml cm`, `mtl ofi`, NVLink between the GPUs) and `mpi-type = standard` on g7e (PyFR stages halos through host memory). The benchmark script picks them from the instance type. With them, strong scaling at 128^3 kept 0.93 (p5), 0.97 (p6-b200) and 0.85 (g7e) parallel efficiency at 8 GPUs against 1 GPU of the same type, and weak scaling 0.97, 0.98 and 0.98.
+- **Across GPU nodes, p5 and p6-b200.** Use `mpi-type = cuda-aware` with Open MPI's OFI path (`pml cm`, `mtl ofi`, the EFA provider), each rank pinned with `FI_EFA_IFACE` to the EFA cards nearest its GPU (see [Multi-node GPU runs](#multi-node-gpu-runs)). At 128^3 it kept 0.90 (2 p5 nodes), 0.71 (4 p5 nodes) and 0.91 (2 p6-b200 nodes) parallel efficiency against one node of the same type, and 1.00, 0.98 and 1.00 on the weak-scaling boxes. Host-staged halos (`standard`) gave 0.38-0.47 of OFI cuda-aware at 128^3 and 0.80-0.92 on the weak-scaling boxes.
+- **Across GPU nodes, g7e.** Use `mpi-type = standard` (host-staged halos) with the same pinned OFI settings. `cuda-aware` runs on g7e do not repeat bit for bit: PyFR 3.1 can post a receive into a device buffer before a kernel still queued on the GPU has read that buffer's previous halo (see [Why cuda-aware does not repeat on g7e](#why-cuda-aware-does-not-repeat-on-g7e)). At 32 ranks on 4 g7e nodes even the host-staged runs did not repeat bit for bit. OFI pinned host-staged kept 0.85 (2 nodes) and 0.70 (4 nodes) parallel efficiency at 128^3 against one g7e node, and 1.00 and 0.96 on the weak-scaling boxes.
 - **CPU layout.** On one hpc7a node, run 1 MPI rank x 192 OpenMP threads; across nodes, 96 ranks x 2 threads per node (each rank's two cores inside one L3). These are the script's defaults. On hpc8a, 1 x 192 on one node varied from run to run (on one box the slowest of 3 repeats ran at 0.65 of the fastest) and gave less per node than 96 x 2 across 2 nodes on the box; try `RANKS_PER_NODE=96` there on one node too (not measured here).
 - **CPU node count.** At 128^3, 4 nodes kept 0.91 (hpc7a) and 0.88 (hpc8a) of the 1-node throughput per node. The price is per node, so throughput per dollar changes with node count as the efficiency does.
 - **Start-up.** PyFR generates and compiles its kernels and times GiMMiK's matrix kernels on first use, so a run's first outputs take much longer than its steady state. Measure rates between two outputs after the first, as `tgv/pyfr_rate.py` does.
@@ -106,7 +108,7 @@ Each run is one plain `pyfr run` of the published ini with its integrate and dts
 The GPU script reads the instance type from the instance metadata and sets PyFR's `mpi-type`:
 
 - **p5 and p6-b200: `cuda-aware`.** PyFR hands device buffers to Open MPI 5 (`pml cm`, `mtl ofi`, the EFA provider), which moves them between the H100s or B200s over NVLink.
-- **g7e: `standard`.** PyFR copies each halo to pinned host memory and exchanges host buffers over shared memory (`pml ob1`, `btl sm`). With `cuda-aware`, PyFR 3.1 posts each receive straight into a device buffer, and it can post the next one while a kernel still queued on the GPU's stream has to read that buffer's previous halo (`CUDAGraph.run` in `pyfr/backends/cuda/types.py`). On g7e, `cuda-aware` runs therefore did not repeat bit for bit on one node. The single-node results below used `standard` only on g7e.
+- **g7e: `standard`.** PyFR copies each halo to pinned host memory and exchanges host buffers over shared memory (`pml ob1`, `btl sm`). With `cuda-aware`, PyFR 3.1 posts each receive straight into a device buffer, and it can post the next one while a kernel still queued on the GPU's stream has to read that buffer's previous halo (`CUDAGraph.run` in `pyfr/backends/cuda/types.py`). On g7e, `cuda-aware` runs therefore did not repeat bit for bit, on one node as across nodes; see [Multi-node GPU runs](#multi-node-gpu-runs). The single-node results below used `standard` only on g7e.
 
 The script prints the PML and MTL or BTL that Open MPI selects, and binds each rank (`numactl`) to the NUMA node of its GPU, found from the GPU's PCI bus id as `nvidia-smi` reports it.
 
@@ -125,9 +127,9 @@ The README gives these rates only as ratios: each table and chart names its base
 
 ## Performance
 
-All results below are from December 2026 runs of the scripts in this directory on AWS Parallel Computing Service (PCS) clusters. The p5 nodes were in their queue's cluster placement group, and the other GPU and CPU nodes in none. Software on every node: PyFR 3.1, CPython 3.12.16, GiMMiK 3.2.1, NumPy 2.4.6, h5py 3.16.0, mpi4py 4.1.2, METIS 5.2.1.
+All results below are from December 2026 runs on AWS Parallel Computing Service (PCS) clusters. The single-node GPU results and all CPU results are from the scripts in this directory. The p5 nodes, on one node as across nodes, were in their queue's cluster placement group, and the other GPU and CPU nodes in none. The multi-node GPU runs used job scripts of their own (see [Multi-node GPU runs](#multi-node-gpu-runs)). Software on every node: PyFR 3.1, CPython 3.12.16, GiMMiK 3.2.1, NumPy 2.4.6, h5py 3.16.0, mpi4py 4.1.2, METIS 5.2.1.
 
-- **GPU nodes:** one `p5.48xlarge` node per job in Asia Pacific (Sydney), one `p6-b200.48xlarge` node per job in Asia Pacific (Mumbai) and one `g7e.48xlarge` node per job in US East (Ohio), on Spot; Ubuntu 24.04 Deep Learning AMI, NVIDIA driver 595.91, NVRTC 13.5, Open MPI 5.0.9 (EFA installer 1.50).
+- **GPU nodes:** one `p5.48xlarge` node per job in Asia Pacific (Sydney), one `p6-b200.48xlarge` node per job in Asia Pacific (Mumbai) and one `g7e.48xlarge` node per job in US East (Ohio), on Spot; Ubuntu 24.04 Deep Learning AMI, NVIDIA driver 595.91, NVRTC 13.5, Open MPI 5.0.9 and libfabric 2.6 (EFA installer 1.50), on one node as across nodes.
 - **CPU nodes:** 1, 2 or 4 `hpc7a.96xlarge` or `hpc8a.96xlarge` nodes per job in Europe (Stockholm), On-Demand; Ubuntu 26.04, GCC 15.2, Open MPI 5.0.11 and libfabric 2.7 (EFA installer 1.52), libxsmm `5424ec5e`.
 
 Each setting was run once (i0), and each setting that passed was then run 3 more times (r1-r3) in one job on a different instance from the one that ran i0. Every value below is a throughput (DoF x RHS evaluations / wall time, as `tgv/pyfr_rate.py` computes it) relative to the baseline the table names = 1.00: the mean of r1-r3 over the baseline's mean, with [min, max] the slowest and the fastest repeat over the same baseline mean, and the run count. NVIDIA GPU instances are compared only with NVIDIA GPU instances. AMD CPU instances are compared only with AMD CPU instances. Each chart shows one vendor. `Doc/img/PyFR/generate_charts.py` computes every table from the runs' relative throughputs and stops if a table here differs.
@@ -143,6 +145,8 @@ Each setting was run once (i0), and each setting that passed was then run 3 more
 ![Strong scaling at 128^3 on AMD CPU nodes](../../Doc/img/PyFR/pyfr-strong-scaling-cpu.png)
 
 ![Weak scaling on AMD CPU nodes](../../Doc/img/PyFR/pyfr-weak-scaling-cpu.png)
+
+![Across GPU nodes](../../Doc/img/PyFR/pyfr-multinode.png)
 
 ### Instance types
 
@@ -263,6 +267,81 @@ Each type is against its own 1 GPU or 1 node. Efficiency is the ratio over the n
 | 96x96x384 | 2 | 96 x 2 | 96x96x192 on 1 node | 2.37 [2.37, 2.37] (n=3) | 1.19 |
 | 96x96x768 | 4 | 96 x 2 | 96x96x192 on 1 node | 4.74 [4.74, 4.75] (n=3) | 1.19 |
 
+### Multi-node GPU runs
+
+These runs used job scripts of their own, not `GPU/pyfr-benchmark.sbatch`, which runs on one node. Everything else is as above: the same PyFR 3.1 build (`GPU/build_pyfr_gpu.sbatch`), the published ini with the same edits and plugins, meshes from `tgv/gen_box.py` partitioned with METIS for the rank count, and the rate from `tgv/pyfr_rate.py`. 128^3 is the same mesh at every node count (strong scaling); the weak-scaling boxes keep one 96^3 block per GPU (96 x 96 x 1536 on 2 nodes, 96 x 96 x 3072 on 4). The 96 x 96 x 1536 box has the published `mesh-uuid` (`f8ccda5d…`); 96 x 96 x 3072 has none to check against, and every run on it read the same mesh (`095ce8d3…`).
+
+- **Ranks.** `mpirun -np <8 x nodes> --map-by ppr:8:node --bind-to none`, local rank r on GPU r (`device-id = local-rank`), each rank bound with `numactl --cpunodebind --membind` to its GPU's NUMA node.
+- **EFA cards per GPU.** From the PCIe tree of each node, counting only devices of the `efa` driver: 4 cards of its own per GPU on p5, 2 cards per pair of GPUs on p6-b200 (which also shows 2 InfiniBand devices that are not EFA), 1 card per pair of GPUs on g7e. "Pinned" means each rank uses only its GPU's cards.
+- **OFI pinned** (the Deep Learning AMI's Open MPI 5.0.9 and libfabric 2.6, EFA installer 1.50): `--mca pml cm --mca mtl ofi --mca mtl_ofi_provider_include efa --mca btl ^tcp`, `FI_PROVIDER=efa`, `FI_EFA_USE_DEVICE_RDMA=1`, `FI_HMEM_CUDA_USE_GDRCOPY=1` and `FI_EFA_IFACE` = the GPU's cards, comma-separated.
+- **Which cards carried data.** Per-card EFA byte counters, read before and after each run, show pinned OFI putting each rank's halo traffic on one card.
+- **Runs.** i0 and then r1-r3 of every arm and case, in one allocation per node count (the single-node results ran r1-r3 on a different instance from i0). Every run ended with return code 0.
+- **Check.** One run per arm with fixed kernels (`gimmik-nkerns = cublas-nkerns = 1`) at 128^3, and on p5 and p6-b200 also on the weak box, compared with the OFI host-staged run: step counts, every integrate-plugin row and every value of the written region. The host-staged reference was run twice. On 2 p5 nodes, every arm was also bitwise equal to the reference at 128^3 out to t = 1.0.
+
+Each region's runs, with the placement and the network topology (`describe-instance-topology`) the runs recorded for every node:
+
+- **p5.48xlarge**, Asia Pacific (Sydney), Spot, in the queue's cluster placement group. 2 nodes: the timed pair shares 2 of 3 network-node layers, the pair of the t = 1.0 check all 3. 4 nodes: all 4 share the first two layers and sit under 3 different third-layer nodes.
+- **p6-b200.48xlarge**, Asia Pacific (Mumbai), Spot, no placement group. 2 nodes: the pair shares 2 of 4 layers.
+- **g7e.48xlarge**, US East (Ohio), Spot, no placement group. 2 nodes: the pair shares all 3 layers. 4 nodes: three nodes share all 3 layers, the fourth only the first.
+
+Each node count ran on one set of nodes. The single-node run of the same type on 8 GPUs is 1.00 in every table (cuda-aware over NVLink on p5 and p6-b200, host-staged on g7e); efficiency is given only for the arms with that run's `mpi-type`, since a ratio between two `mpi-type`s measures the transport as well as the scaling. The column against OFI host-staged compares the arms at the same node count.
+
+#### Across nodes on p5.48xlarge (8x H100)
+
+| Mesh | Nodes (GPUs) | Arm | Throughput vs 1 node, mean [min, max] (n) | Efficiency | vs OFI host-staged, same nodes | Pinned-kernel check |
+|---|---:|---|---|---:|---:|---|
+| 128^3 | 1 (8) | single node, cuda-aware over NVLink | 1.00 [1.00, 1.00] (n=3) | 1.00 |  |  |
+| 128^3 | 2 (16) | OFI pinned, cuda-aware | 1.79 [1.79, 1.80] (n=3) | 0.90 | 2.63 | bitwise equal to the reference |
+| 128^3 | 2 (16) | OFI pinned, standard (host-staged) | 0.68 [0.68, 0.68] (n=3) |  | 1.00 | reference; repeat bitwise equal |
+| 128^3 | 4 (32) | OFI pinned, cuda-aware | 2.83 [2.77, 2.93] (n=3) | 0.71 | 2.51 | bitwise equal to the reference |
+| 128^3 | 4 (32) | OFI pinned, standard (host-staged) | 1.13 [1.13, 1.13] (n=3) |  | 1.00 | reference; repeat bitwise equal |
+| 96x96x768 | 1 (8) | single node, cuda-aware over NVLink | 1.00 [1.00, 1.00] (n=3) | 1.00 |  |  |
+| 96x96x1536 | 2 (16) | OFI pinned, cuda-aware | 2.00 [1.99, 2.01] (n=3) | 1.00 | 1.20 | bitwise equal to the reference |
+| 96x96x1536 | 2 (16) | OFI pinned, standard (host-staged) | 1.67 [1.66, 1.67] (n=3) |  | 1.00 | reference; repeat bitwise equal |
+| 96x96x3072 | 4 (32) | OFI pinned, cuda-aware | 3.94 [3.91, 3.98] (n=3) | 0.98 | 1.25 | bitwise equal to the reference |
+| 96x96x3072 | 4 (32) | OFI pinned, standard (host-staged) | 3.15 [3.13, 3.18] (n=3) |  | 1.00 | reference; repeat bitwise equal |
+
+#### Across nodes on p6-b200.48xlarge (8x B200)
+
+| Mesh | Nodes (GPUs) | Arm | Throughput vs 1 node, mean [min, max] (n) | Efficiency | vs OFI host-staged, same nodes | Pinned-kernel check |
+|---|---:|---|---|---:|---:|---|
+| 128^3 | 1 (8) | single node, cuda-aware over NVLink | 1.00 [1.00, 1.00] (n=3) | 1.00 |  |  |
+| 128^3 | 2 (16) | OFI pinned, cuda-aware | 1.83 [1.82, 1.83] (n=3) | 0.91 | 2.13 | bitwise equal to the reference |
+| 128^3 | 2 (16) | OFI pinned, standard (host-staged) | 0.86 [0.86, 0.86] (n=3) |  | 1.00 | reference; repeat bitwise equal |
+| 96x96x768 | 1 (8) | single node, cuda-aware over NVLink | 1.00 [1.00, 1.00] (n=3) | 1.00 |  |  |
+| 96x96x1536 | 2 (16) | OFI pinned, cuda-aware | 1.99 [1.99, 2.00] (n=3) | 1.00 | 1.08 | bitwise equal to the reference |
+| 96x96x1536 | 2 (16) | OFI pinned, standard (host-staged) | 1.85 [1.84, 1.85] (n=3) |  | 1.00 | reference; repeat bitwise equal |
+
+#### Across nodes on g7e.48xlarge (8x RTX PRO 6000)
+
+| Mesh | Nodes (GPUs) | Arm | Throughput vs 1 node, mean [min, max] (n) | Efficiency | vs OFI host-staged, same nodes | Pinned-kernel check |
+|---|---:|---|---|---:|---:|---|
+| 128^3 | 1 (8) | single node, standard (host-staged) | 1.00 [1.00, 1.00] (n=3) | 1.00 |  |  |
+| 128^3 | 2 (16) | OFI pinned, standard (host-staged) | 1.70 [1.69, 1.70] (n=3) | 0.85 | 1.00 | reference; repeat bitwise equal |
+| 128^3 | 2 (16) | OFI pinned, cuda-aware | 0.52 [0.52, 0.52] (n=3) |  | 0.31 | differs from the reference and between its 2 runs |
+| 128^3 | 4 (32) | OFI pinned, standard (host-staged) | 2.79 [2.58, 2.94] (n=3) | 0.70 | 1.00 | not repeatable: no 2 of 4 runs bitwise equal |
+| 128^3 | 4 (32) | OFI pinned, cuda-aware | 1.03 [1.02, 1.04] (n=3) |  | 0.37 | differs from the first host-staged run (1 run) |
+| 96x96x768 | 1 (8) | single node, standard (host-staged) | 1.00 [1.00, 1.00] (n=3) | 1.00 |  |  |
+| 96x96x1536 | 2 (16) | OFI pinned, standard (host-staged) | 2.00 [2.00, 2.01] (n=3) | 1.00 | 1.00 | checked at 128^3 only |
+| 96x96x1536 | 2 (16) | OFI pinned, cuda-aware | 1.16 [1.16, 1.17] (n=3) |  | 0.58 | checked at 128^3 only |
+| 96x96x3072 | 4 (32) | OFI pinned, standard (host-staged) | 3.84 [3.50, 4.01] (n=3) | 0.96 | 1.00 | checked at 128^3 only |
+| 96x96x3072 | 4 (32) | OFI pinned, cuda-aware | 2.29 [2.24, 2.37] (n=3) |  | 0.60 | checked at 128^3 only |
+
+On 4 g7e nodes, the third repeat at 128^3 was slower in every arm at once, which widens their ranges; the cause was not found. On g7e the weak box was not checked with fixed kernels: the 128^3 check covers its arms.
+
+### Why cuda-aware does not repeat on g7e
+
+With `mpi-type = cuda-aware`, PyFR 3.1 receives each halo straight into a device array. `CUDAGraph.run` (`pyfr/backends/cuda/types.py`) launches a graph and then at once posts that graph's MPI receives, without waiting for graphs still queued on the stream. The flux kernel at the MPI interfaces reads the scalar receive buffer in the third graph of each right-hand-side evaluation, and the first graph of the next evaluation posts a new receive into the same buffer. If that third graph is still queued, a neighbour that is ahead can overwrite the buffer before the kernel has read it.
+
+Diagnostic runs on one g7e node, 8 ranks, no network, with the same fixed-kernel check:
+
+- without a change to PyFR, OFI cuda-aware was bitwise equal to the OFI host-staged reference in 0 of 2 runs;
+- with a wrapper that waits for the stream to drain before each graph is launched, OFI cuda-aware and OFI host-staged were each bitwise equal in 2 of 2 runs, with the transport path unchanged;
+- over OFI, GPU-buffer transfers between two GPUs passed OSU's data validation (`-c`) at every size tested: every size on the same PCIe switch; on different switches every size for latency and up to 2 MB for bandwidth (larger sizes hit the job's time limit); on different NUMA nodes up to 128 KB for bandwidth (the rest was not run). So the transport delivered correct data;
+- every run that differed did so within its first 9 steps, when PyFR builds its graphs and kernels on first use.
+
+That wrapper was a diagnostic, was not timed, and is not part of the method. It did not help at 16 or 32 ranks on one node (2 or 4 ranks per GPU), where OFI host-staged and cuda-aware runs alike differed from run to run, as at 32 ranks on 4 nodes; that second cause was not found. On p5 and p6-b200 every cuda-aware run here was bitwise equal to the host-staged reference; why the race shows on g7e and not there was not tested.
+
 ### Notes
 
 - **Mesh identity.** Every run's mesh has the `mesh-uuid` the scripts list. On the p5's AMD EPYC 7R13 host, `pyfr import` of the same `.msh` file gave a different `mesh-uuid` for the 32^3 test mesh than on Intel and on hpc7a/hpc8a hosts; the p5 meshes were therefore imported and partitioned on an Intel build node of the same cluster with `MESH_ONLY=1`, and the GPU job read them from there. The p6-b200 jobs made their meshes on their own Intel host, and every `mesh-uuid` matched. The `.msh` sha256 values are the same on every host.
@@ -275,7 +354,7 @@ Each type is against its own 1 GPU or 1 node. Efficiency is the ratio over the n
 ### GPU ([`GPU/`](GPU/))
 
 - `build_pyfr_gpu.sbatch`: PyFR 3.1 CUDA environment for the instance family it runs on
-- `pyfr-benchmark.sbatch`: meshes, transport selection and the timed runs on one node
+- `pyfr-benchmark.sbatch`: meshes, transport selection and the timed runs on one node (the multi-node runs used their own scripts; their settings are under [Multi-node GPU runs](#multi-node-gpu-runs))
 
 ### x86 ([`x86/`](x86/))
 
