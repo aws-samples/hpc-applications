@@ -7,16 +7,15 @@ ParallelCluster/post-install at one commit of this repository, the same commit f
 script reaches only clusters launched from a template that names the later commit. No line fetches a script from a
 branch or from an S3 bucket.
 
-ParallelCluster refuses an update that changes a head node's boot script. So the five templates whose head node
-fetched its script from the main branch before the pin (all but the GPU template, whose head node's script was an S3
-object) take EarlierStackUpdate: with "yes", their head node keeps that main-branch line, which it ran once at launch,
-and an update of a stack launched from an earlier version of the template goes through. Every queue's line is pinned
-whatever it says. A change to a boot script takes two commits (CONTRIBUTING.md, "Changing a boot script"): the script,
-then every Script line moved to that commit, merged with a merge commit. That pull request also keeps the head node's
-earlier pinned URL selectable, since every stack launched from the earlier templates names it and ParallelCluster
-refuses a change to it: for example a further value of EarlierStackUpdate on the five templates, and the same switch on
-the GPU template, whose head node's line is pinned too. It says on the ParallelCluster page which value fits which head
-node's line, and adapts these tests, which allow one pinned commit and the main-branch line as the only earlier line.
+ParallelCluster refuses an update that changes a head node's boot script, which the head node ran once, at launch.
+Every template's head node names the pinned line, as its queues do, and no template or config offers a choice of line:
+a stack launched from an earlier version of the templates, whose head node names another line, is updated with the
+templates of its version (the ParallelCluster page says how). A change to a boot script takes two commits
+(CONTRIBUTING.md, "Changing a boot script"): the script, then every Script line moved to that commit, merged with a
+merge commit. That pull request also keeps the head node's earlier pinned URL selectable, since every stack launched
+from the earlier templates names it and ParallelCluster refuses a change to it: for example a parameter of the six
+templates that keeps the earlier commit's line on the head node. It says on the ParallelCluster page which value fits
+which head node's line, and adapts these tests, which allow one pinned commit and no earlier line.
 
 Run with:
     python -m pip install -r tests/requirements.txt
@@ -40,12 +39,9 @@ CONFIG = cfn.REPO / "ParallelCluster" / "config"
 POST_INSTALL = cfn.REPO / "ParallelCluster" / "post-install"
 TEMPLATES = sorted(CLOUDFORMATION.glob("*.pc.yaml"))
 CONFIGS = sorted(CONFIG.glob("*.yaml"))
-SWITCHED = ["eu-north-1.x86.full-stack.pc.yaml", "eu-north-1.x86.pc.yaml", "us-east-1.Arm.pc.yaml",
-            "us-east-2.x86.full-stack.pc.yaml", "us-east-2.x86.pc.yaml"]
 PINNED = re.compile(r"^https://raw\.githubusercontent\.com/aws-samples/hpc-applications/([0-9a-f]{40})"
                     r"/ParallelCluster/post-install/([A-Za-z0-9._-]+)$")
 MAIN = "https://raw.githubusercontent.com/aws-samples/hpc-applications/main/ParallelCluster/post-install/"
-SWITCH = "KeepEarlierHeadNodeScript"
 
 
 def ids(paths) -> list[str]:
@@ -87,12 +83,8 @@ def every_script():
 
 
 def pinned_urls():
-    """Every URL that names a commit: the plain lines and the pinned branch of each switched head node."""
-    for name, where, value in every_script():
-        if isinstance(value, dict):
-            yield name, where, value["Fn::If"][2]
-        else:
-            yield name, where, value
+    """Every URL that names a commit: every Script line."""
+    yield from every_script()
 
 
 def pin_of(url: str) -> tuple[str, str]:
@@ -113,10 +105,6 @@ def test_every_script_line_names_one_commit_of_the_repository():
     found = list(every_script())
     assert len(found) == 46, len(found)
     for name, where, value in found:
-        if isinstance(value, dict):
-            assert name in SWITCHED and where.startswith("/Resources/PclusterCluster/") and "/HeadNode/" in where, \
-                (name, where)
-            continue
         assert isinstance(value, str) and PINNED.match(value), (name, where, value)
 
 
@@ -134,56 +122,29 @@ def test_every_script_named_is_in_the_tree():
 
 def test_no_script_comes_from_a_bucket_or_a_branch():
     for name, where, value in every_script():
-        urls = value["Fn::If"][1:] if isinstance(value, dict) else [value]
-        assert not [u for u in urls if u.startswith("s3://")], (name, where)
-        branch = [u for u in urls if u.startswith(MAIN)]
-        assert branch == ([value["Fn::If"][1]] if isinstance(value, dict) else []), (name, where)
+        assert not value.startswith("s3://") and not value.startswith(MAIN), (name, where, value)
     for path in TEMPLATES + CONFIGS:
         code = [line.strip() for line in path.read_text().splitlines() if not line.lstrip().startswith("#")]
         main = [line for line in code if "/hpc-applications/main/" in line]
-        if path.name in SWITCHED:
-            assert len(main) == 1 and main[0].startswith("- " + MAIN), (path.name, main)
-        else:
-            assert main == [], (path.name, main)
+        assert main == [], (path.name, main)
+
+
+@pytest.mark.parametrize("path", TEMPLATES + CONFIGS, ids=ids(TEMPLATES + CONFIGS))
+def test_no_template_or_config_offers_a_choice_of_boot_script(path):
+    """No parameter or condition picks a node's Script line: each is one URL. Earlier versions of the templates took
+    EarlierStackUpdate and its condition KeepEarlierHeadNodeScript, for the head node's main-branch line."""
+    text = path.read_text()
+    assert "EarlierStackUpdate" not in text and "KeepEarlierHeadNodeScript" not in text, path.name
+    if path in TEMPLATES:
+        for where, value in scripts(cfn.load(path)):
+            assert isinstance(value, str), (where, value)
 
 
 @pytest.mark.parametrize("path", TEMPLATES, ids=ids(TEMPLATES))
-def test_the_switch_is_on_the_five_templates_whose_head_node_fetched_from_main(path):
-    template = cfn.load(path)
-    if path.name not in SWITCHED:
-        assert "EarlierStackUpdate" not in template["Parameters"]
-        assert SWITCH not in template.get("Conditions", {})
-        return
-    parameter = template["Parameters"]["EarlierStackUpdate"]
-    assert parameter["Type"] == "String"
-    assert parameter["AllowedValues"] == ["no", "yes"], "quote 'no' and 'yes': YAML reads them as booleans"
-    assert parameter["Default"] == "no"
-    assert template["Conditions"][SWITCH] == {"Fn::Equals": [{"Ref": "EarlierStackUpdate"}, "yes"]}
-    interface = template["Metadata"]["AWS::CloudFormation::Interface"]
-    assert ["EarlierStackUpdate"] in [g["Parameters"] for g in interface["ParameterGroups"]]
-    assert interface["ParameterLabels"]["EarlierStackUpdate"]["default"]
-
-
-@pytest.mark.parametrize("path", TEMPLATES, ids=ids(TEMPLATES))
-def test_the_switch_keeps_only_the_head_nodes_earlier_line(path):
+def test_every_head_node_and_queue_names_the_pinned_line(path):
     for name, node in head_node_and_queues(template_cluster(path)):
         for where, value in scripts(node.get("CustomActions", {})):
-            if name == "HeadNode" and path.name in SWITCHED:
-                assert isinstance(value, dict) and set(value) == {"Fn::If"}, (where, value)
-                condition, earlier, pinned = value["Fn::If"]
-                assert condition == SWITCH
-                commit, file = pin_of(pinned)
-                assert earlier == MAIN + file, (where, earlier)
-            else:
-                assert isinstance(value, str) and PINNED.match(value), (name, where, value)
-
-
-def test_the_configs_and_the_gpu_template_have_no_switch():
-    for path in CONFIGS:
-        assert "EarlierStackUpdate" not in path.read_text() and SWITCH not in path.read_text(), path.name
-    gpu = cfn.load(CLOUDFORMATION / "eu-north-1.GPU.pc.yaml")
-    assert pin_of(gpu["Resources"]["PclusterCluster"]["Properties"]["ClusterConfiguration"]["HeadNode"]
-                  ["CustomActions"]["OnNodeConfigured"]["Script"])[1] == "post-install.headnode.sh"
+            assert isinstance(value, str) and PINNED.match(value), (name, where, value)
 
 
 # --- The pinned commit, in the repository's history -----------------------------------------------------------------

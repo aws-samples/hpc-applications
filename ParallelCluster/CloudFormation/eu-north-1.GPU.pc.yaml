@@ -44,7 +44,7 @@ Parameters:
       AllowedPattern: ^(AUTO|sg-[0-9a-z]+)$
       Default : AUTO
     FSx: 
-      Description: 'Please, enter your FSx ID, or just leave "AUTO" if you want to re-use an existing one.'
+      Description: 'Leave "AUTO" to create a new FSx for Lustre file system for the cluster, which is deleted with this stack, or enter the ID (fs-...) of an existing file system to use it.'
       Type: String
       AllowedPattern: ^(AUTO|fs-[0-9a-z]+)$
       Default : AUTO
@@ -105,7 +105,8 @@ Resources:
             Action:
               - iam:AttachRolePolicy
               - iam:DetachRolePolicy
-            Resource: "*"
+            Resource:
+              - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/parallelcluster/*'
   NodeReadSecretPolicy:
     Type: AWS::IAM::ManagedPolicy
     Condition: HasNodeReadSecret
@@ -137,7 +138,7 @@ Resources:
         AdditionalIamPolicies: !Ref PClusterPolicy
       TemplateURL: !Sub
         - https://${AWS::Region}-aws-parallelcluster.s3.${AWS::Region}.${AWS::URLSuffix}/parallelcluster/${Version}/templates/custom_resource/cluster.yaml
-        - { Version: 3.15.0, Region: !Ref AWS::Region }
+        - { Version: 3.16.3, Region: !Ref AWS::Region }
   PclusterCluster:
     Type: Custom::PclusterCluster
     Properties:
@@ -148,7 +149,7 @@ Resources:
           ImdsSupport: v2.0
         Region: eu-north-1
         Image:
-          Os: alinux2
+          Os: alinux2023
         HeadNode:
           InstanceType: m6i.2xlarge
           Networking:
@@ -313,9 +314,12 @@ Resources:
           Dashboards:
             CloudWatch:
               Enabled: true
+        Tags:
+          - Key: hpc-applications:parallelcluster-version
+            Value: 3.16.3
 Outputs:
   HeadNodeIp:
-    Description: The Public IP address of the HeadNode
+    Description: Private IP address of the head node
     Value: !GetAtt [ PclusterCluster, headNode.privateIpAddress ]
   FileSystemId:
     Value: !If [CreateStorage, !GetAtt HPCStorageStack.Outputs.FileSystemId, !Ref FSx]
