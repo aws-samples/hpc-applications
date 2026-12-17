@@ -80,6 +80,7 @@ INSTANCE_IDS="${INSTANCE_IDS:-}"
 NUM_CORES="${NUM_CORES:-}"
 NUM_INSTANCES="${NUM_INSTANCES:-}"
 CORES_PER_NODE="${CORES_PER_NODE:-}"
+PINNING="${PINNING:-}"
 MPI_IMPLEMENTATION="${MPI_IMPLEMENTATION:-}"
 MPI_VERSION="${MPI_VERSION:-}"
 BENCHMARK_CASE="${BENCHMARK_CASE:-}"
@@ -133,6 +134,10 @@ OPTIONS
     --num-cores N             Total cores (MPI ranks) used.
     --num-nodes N             Number of instances/nodes used.
     --cores-per-node N        Cores per node (derived from the two above if omitted).
+    --pinning TEXT            How the ranks were pinned (or PINNING; e.g.
+                              flexible-cores, compact, mpi-default,
+                              cpubind-bandwidth): up to 64 letters, digits and
+                              ._:,=+- characters. Not read on the node.
     --mpi NAME                MPI implementation (e.g. intelmpi).
     --mpi-version VER         Version of that MPI (or MPI_VERSION; e.g.
                               2021.18). Without it, read from the mpirun on the
@@ -218,6 +223,7 @@ while [ $# -gt 0 ]; do
         --num-cores)              NUM_CORES="$2"; shift 2;;
         --num-nodes)              NUM_INSTANCES="$2"; shift 2;;
         --cores-per-node)         CORES_PER_NODE="$2"; shift 2;;
+        --pinning)                PINNING="$2"; shift 2;;
         --mpi)                    MPI_IMPLEMENTATION="$2"; shift 2;;
         --mpi-version)            MPI_VERSION="$2"; shift 2;;
         --version)                ENGINE_VERSION="$2"; shift 2;;
@@ -679,6 +685,17 @@ add_n "num_cores"            "$NUM_CORES"
 add_n "num_instances"        "$NUM_INSTANCES"
 add_n "cores_per_node"       "$CORES_PER_NODE"
 add_s "mpi_implementation"   "$MPI_IMPLEMENTATION"
+# The pinning the run used: --pinning or PINNING as given; nothing is read on the node. Only a pinning name counts
+# (at most 64 letters, digits and ._:,=+-, tested in the C locale): another form is left out. A --char or --metric
+# pinning given by the caller (not empty) wins: the item holds the name once.
+_pinning_form='^[A-Za-z0-9._:,=+-]{1,64}$'
+if [ -n "$PINNING" ] && ! ( LC_ALL=C; [[ "$PINNING" =~ $_pinning_form ]] ); then
+    echo "WARN: pinning: '${PINNING}' is not a pinning name; left out." >&2
+    PINNING=""
+fi
+_pinning_given=0
+for _pair in "${EXTRA_CHARS[@]:-}" "${EXTRA_METRICS[@]:-}"; do case "$_pair" in pinning=?*) _pinning_given=1;; esac; done
+[ "$_pinning_given" -eq 1 ] || add_s "pinning" "$PINNING"
 ITEM_LINES+=("    \"libraries\": {\"L\": [$libraries_json]}")
 add_n "time_to_solution_seconds" "$TIME_TO_SOLUTION"
 add_n "core_solver_rating"     "$CORE_SOLVER_RATING"
