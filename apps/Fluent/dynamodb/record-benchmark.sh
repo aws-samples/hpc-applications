@@ -87,6 +87,7 @@ NUM_CORES="${NUM_CORES:-}"
 NUM_INSTANCES="${NUM_INSTANCES:-}"
 CORES_PER_NODE="${CORES_PER_NODE:-}"
 MPI_IMPLEMENTATION="${MPI_IMPLEMENTATION:-}"
+MPI_VERSION="${MPI_VERSION:-}"
 BENCHMARK_CASE="${BENCHMARK_CASE:-}"
 RECORD_ID="${RECORD_ID:-}"
 ENGINE_VERSION="${FLUENT_VERSION:-}"
@@ -146,6 +147,10 @@ OPTIONS
     --num-nodes N             Number of instances/nodes used.
     --cores-per-node N        Cores per node (derived from the two above if omitted).
     --mpi NAME                MPI implementation (e.g. intelmpi, openmpi).
+    --mpi-version VER         Version of that MPI (or MPI_VERSION; e.g.
+                              2021.18). Without it, read from the mpirun on the
+                              PATH when that mpirun is the MPI --mpi names, or
+                              --mpi is not given.
     --version VER             Fluent version (e.g. 2024R2).
 
   Result + dataset description (recommended):
@@ -212,6 +217,7 @@ while [ $# -gt 0 ]; do
         --num-nodes)          NUM_INSTANCES="$2"; shift 2;;
         --cores-per-node)     CORES_PER_NODE="$2"; shift 2;;
         --mpi)                MPI_IMPLEMENTATION="$2"; shift 2;;
+        --mpi-version)        MPI_VERSION="$2"; shift 2;;
         --version)            ENGINE_VERSION="$2"; shift 2;;
         --case)               BENCHMARK_CASE="$2"; shift 2;;
         --time-to-solution)   TIME_TO_SOLUTION="$2"; shift 2;;
@@ -371,14 +377,35 @@ if [ -z "$CORES_PER_NODE" ] && is_number "${NUM_CORES:-}" && is_number "${NUM_IN
         && [ "${NUM_INSTANCES:-0}" -gt 0 ] 2>/dev/null; then
     CORES_PER_NODE=$(( (NUM_CORES / NUM_INSTANCES) + (NUM_CORES % NUM_INSTANCES > 0) ))
 fi
-if [ -z "$MPI_IMPLEMENTATION" ] && command -v mpirun >/dev/null 2>&1; then
-    _mpiv="$(mpirun --version 2>&1)"
-    if   echo "$_mpiv" | grep -qi "Intel";    then MPI_IMPLEMENTATION="intelmpi"
-    elif echo "$_mpiv" | grep -qi "Open MPI"; then MPI_IMPLEMENTATION="openmpi"
+# The MPI the run used: --mpi and --mpi-version (or MPI_IMPLEMENTATION and MPI_VERSION) as given. What is not given
+# is read from the mpirun on the PATH, its version only when that mpirun is the MPI the run names: a job's own MPI
+# (an application's Intel MPI, or GROMACS's Thread-MPI) is often not the mpirun on the PATH.
+_mpiv=""
+if command -v mpirun >/dev/null 2>&1; then _mpiv="$(mpirun --version 2>&1)"; fi
+_path_mpi=""
+if   echo "$_mpiv" | grep -qi "Intel";    then _path_mpi="intelmpi"
+elif echo "$_mpiv" | grep -qi "Open MPI"; then _path_mpi="openmpi"
+fi
+_mpi_named="$MPI_IMPLEMENTATION"
+[ -n "$MPI_IMPLEMENTATION" ] || MPI_IMPLEMENTATION="$_path_mpi"
+if [ -n "$MPI_VERSION" ]; then
+    if ! ( LC_ALL=C; [[ "$MPI_VERSION" =~ ^[0-9][A-Za-z0-9._+-]{0,31}$ ]] ); then
+        echo "WARN: mpi-version: '${MPI_VERSION}' is not a version; left out." >&2
+        MPI_VERSION=""
+    fi
+elif [ -n "$_mpiv" ]; then
+    _same_mpi=0
+    case "$(printf '%s' "$_mpi_named" | LC_ALL=C tr '[:upper:]' '[:lower:]')" in
+        "")                                       _same_mpi=1;;
+        *intel*|*impi*)                           [ "$_path_mpi" = "intelmpi" ] && _same_mpi=1;;
+        *openmpi*|*open-mpi*|*"open mpi"*|*ompi*) [ "$_path_mpi" = "openmpi" ] && _same_mpi=1;;
+    esac
+    if [ "$_same_mpi" -eq 1 ]; then
+        MPI_VERSION="$(printf '%s\n' "$_mpiv" | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -1)"
+    else
+        echo "NOTE: mpi-version not recorded: the mpirun on the PATH is not the MPI the run names (${_mpi_named}); give --mpi-version." >&2
     fi
 fi
-
-MPI_VERSION="$(mpirun --version 2>&1 | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -1)"
 LIBFABRIC_VERSION="$(fi_info --version 2>/dev/null | awk '/libfabric:/ {print $2; exit}')"
 EFA_VERSION="$(fi_info -p efa -t FI_EP_RDM 2>/dev/null | awk '/version:/ {print $2; exit}')"
 
