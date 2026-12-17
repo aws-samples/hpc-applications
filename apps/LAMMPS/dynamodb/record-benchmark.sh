@@ -374,7 +374,8 @@ if [ "$attempt_put" -eq 1 ]; then
         echo "      The issue is public, and so are the JSON and its file's name: rename a confidential case in both first." >&2
         exit 0
     fi
-    put_err="$( aws dynamodb put-item --region "$REGION" --table-name "$TABLE" \
+    # AWS_CLI_SESSION_ID_DISABLED: AWS CLI v2 then writes no session cache under $HOME.
+    put_err="$( AWS_CLI_SESSION_ID_DISABLED=true aws dynamodb put-item --region "$REGION" --table-name "$TABLE" \
                     --item "file://${JSON_FILE}" 2>&1 )"
     if [ $? -eq 0 ]; then
         echo "Stored in DynamoDB: table=${TABLE} record_id=${RECORD_ID}"

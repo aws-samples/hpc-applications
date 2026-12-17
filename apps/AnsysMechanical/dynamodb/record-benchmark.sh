@@ -472,7 +472,8 @@ if [ "$attempt_put" -eq 1 ]; then
     fi
     # Test the command directly rather than a separate `$?` read, so the status
     # cannot be clobbered by anything between the call and the check.
-    if put_err="$( aws dynamodb put-item --region "$REGION" --table-name "$TABLE" \
+    # AWS_CLI_SESSION_ID_DISABLED: AWS CLI v2 then writes no session cache under $HOME.
+    if put_err="$( AWS_CLI_SESSION_ID_DISABLED=true aws dynamodb put-item --region "$REGION" --table-name "$TABLE" \
                        --item "file://${JSON_FILE}" 2>&1 )"; then
         echo "Stored in DynamoDB: table=${TABLE} record_id=${RECORD_ID}"
     else
