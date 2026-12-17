@@ -139,6 +139,10 @@ OPTIONS
     --core-solver-efficiency X Core-solver efficiency.
     --metric NAME=VALUE       Any extra numeric performance metric (repeatable).
     --char NAME=VALUE         Any extra dataset characteristic (repeatable).
+                              Stored as text, but as a number (a plain decimal,
+                              such as 12 or 0.5) under mdofs and num_gpus; under
+                              those names another value is left out, with a
+                              WARN.
 
   Behavior:
     --put                     Force the DynamoDB put-item (error out if it fails).
@@ -223,6 +227,30 @@ add_kv() {
     local fn="$1" pair="$2" name="${2%%=*}" val="${2#*=}"
     if [ "$pair" = "$name" ] || [ -z "$name" ]; then echo "WARN: ignoring malformed '$pair' (expected name=value)" >&2; return 0; fi
     "$fn" "$name" "$val"
+}
+# --char values: text, but a JSON number under a name in NUMBER_CHARS (a plain decimal) and true or false
+# under a name in BOOL_CHARS (true, on, yes; false, off, no; any case). Under those names any other value is
+# left out, with a WARN.
+NUMBER_CHARS="mdofs num_gpus"
+BOOL_CHARS=""
+add_bool() { [ -n "${2:-}" ] || return 0; ITEM_LINES+=("    \"$1\": {\"BOOL\": $2}"); }
+add_char() {
+    [ -n "${2:-}" ] || return 0
+    case " $NUMBER_CHARS " in
+        *" $1 "*)
+            if is_number "$2"; then add_n "$1" "$2"; else echo "WARN: $1: '$2' is not a number; left out." >&2; fi
+            return 0;;
+    esac
+    case " $BOOL_CHARS " in
+        *" $1 "*)
+            case "$(printf '%s' "$2" | LC_ALL=C tr '[:upper:]' '[:lower:]')" in
+                true|on|yes)  add_bool "$1" true;;
+                false|off|no) add_bool "$1" false;;
+                *) echo "WARN: $1: '$2' is not true or false; left out." >&2;;
+            esac
+            return 0;;
+    esac
+    add_s "$1" "$2"
 }
 
 [ -n "$INSTANCE_TYPE" ]    || INSTANCE_TYPE="$(imds_instance_type)"
@@ -435,7 +463,7 @@ for pair in "${EXTRA_CHARS[@]:-}"; do
     [ -n "$pair" ] || continue
     # One value per attribute: the solver_type chosen above is already in the item.
     if [ -n "$SOLVER_TYPE" ] && [ "${pair%%=*}" = "solver_type" ]; then continue; fi
-    add_kv add_s "$pair"
+    add_kv add_char "$pair"
 done
 add_s "mechanical_version"   "$ENGINE_VERSION"
 add_s "provenance_origin"    "external"
