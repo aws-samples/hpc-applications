@@ -71,6 +71,8 @@ EFA_INSTALLER_VERSION="${EFA_INSTALLER_VERSION:-}"
 KERNEL="${KERNEL:-}"
 CUDA_VERSION="${CUDA_VERSION:-}"
 RECORDER_SYSROOT="${RECORDER_SYSROOT:-}"
+PLACEMENT_GROUP="${PLACEMENT_GROUP:-}"
+INSTANCE_IDS="${INSTANCE_IDS:-}"
 NUM_CORES="${NUM_CORES:-}"
 NUM_INSTANCES="${NUM_INSTANCES:-}"
 CORES_PER_NODE="${CORES_PER_NODE:-}"
@@ -154,6 +156,22 @@ OPTIONS
     A value set in another form is left out, with a WARN, and the node is not
     read for it. To replay a run on another host, set them: otherwise that
     host's are recorded.
+
+  Network placement (set in the environment):
+    PLACEMENT_GROUP           The placement group the instances ran in (default:
+                              the instance metadata's placement/group-name).
+    INSTANCE_IDS              The run's instance ids (space-, comma- or
+                              newline-separated), for EC2's
+                              DescribeInstanceTopology: network_nodes_layer1 to
+                              _layer3 (and _layer4 where the topology has four
+                              layers) count the distinct network nodes in each
+                              layer, layer 1 the top, and
+                              network_instances_found the instances it
+                              described. Needs the AWS CLI and
+                              ec2:DescribeInstanceTopology; not called with
+                              --no-put or --dry-run.
+    A value set in another form is left out, with a WARN, and nothing stands in
+    for it.
 
   Behavior:
     --put                     Force the DynamoDB put-item (error out if it fails).
@@ -368,6 +386,76 @@ elif command -v nvcc >/dev/null 2>&1; then
     CUDA_VERSION="$(nvcc --version 2>/dev/null | awk '/release/ {print $(NF-1); exit}' | tr -d ',')"
     ( LC_ALL=C; [[ "$CUDA_VERSION" =~ ^[0-9]+([.][0-9]+)+$ ]] ) || CUDA_VERSION=""
 fi
+# The placement group and the network nodes. The placement group: PLACEMENT_GROUP as given, else the instance
+# metadata's placement/group-name, asked as the instance type is. Only a placement group name counts: a given value
+# of another form is left out with a WARN, and the metadata is then not asked. The network nodes: INSTANCE_IDS, the
+# run's instances (space-, comma- or newline-separated), described by EC2's DescribeInstanceTopology (at most 100 a
+# call), only when the row is put (not with --no-put or --dry-run) and the AWS CLI is on the PATH. Each answer line
+# whose first three fields are network node ids is one instance: network_nodes_layer1 to _layer3 count the distinct
+# nodes in each field (layer 1 is the top of the network), _layer4 too when every instance's topology has four
+# layers, and network_instances_found counts the lines. Otherwise, or when the call fails, a NOTE says why, and the
+# row is recorded without them. The NOTE gives the error's code, never its message.
+_placement_form='^[A-Za-z0-9._-]{1,255}$'
+if [ -n "$PLACEMENT_GROUP" ]; then
+    if ! ( LC_ALL=C; [[ "$PLACEMENT_GROUP" =~ $_placement_form ]] ); then
+        echo "WARN: placement_group: '${PLACEMENT_GROUP}' is not a placement group name; left out." >&2
+        PLACEMENT_GROUP=""
+    fi
+else
+    PLACEMENT_GROUP="$(imds placement/group-name)"
+    ( LC_ALL=C; [[ "$PLACEMENT_GROUP" =~ $_placement_form ]] ) || PLACEMENT_GROUP=""
+fi
+NETWORK_INSTANCES="" NETWORK_LAYER1="" NETWORK_LAYER2="" NETWORK_LAYER3="" NETWORK_LAYER4=""
+if [ -n "$INSTANCE_IDS" ]; then
+    _ids=() _id_words=() _bad_id=0
+    read -r -d '' -a _id_words <<< "${INSTANCE_IDS//,/ }"
+    for _id in "${_id_words[@]:-}"; do
+        [ -n "$_id" ] || continue
+        if ( LC_ALL=C; [[ "$_id" =~ ^i-[0-9a-f]{8,17}$ ]] ); then
+            case " ${_ids[*]:-} " in *" $_id "*) ;; *) _ids+=("$_id");; esac
+        else
+            echo "WARN: instance-ids: '${_id}' is not an instance id; left out." >&2
+            _bad_id=1
+        fi
+    done
+    if [ "$_bad_id" -eq 1 ]; then
+        echo "NOTE: network nodes not recorded: INSTANCE_IDS holds a value that is not an instance id." >&2
+    elif [ "${#_ids[@]}" -eq 0 ]; then
+        :   # separators only: as if INSTANCE_IDS were not set
+    elif [ "$DRY_RUN" -eq 1 ]; then
+        echo "NOTE: network nodes not recorded: --dry-run calls no AWS." >&2
+    elif [ "$DO_PUT" = "no" ]; then
+        echo "NOTE: network nodes not recorded: --no-put calls no AWS." >&2
+    elif ! command -v aws >/dev/null 2>&1; then
+        echo "NOTE: network nodes not recorded: no AWS CLI on the PATH." >&2
+    else
+        # The run's Region when it is a Region name, else the AWS CLI's own.
+        _topology_region=""
+        if ( LC_ALL=C; [[ "${RUN_REGION:-}" =~ ^[a-z]{2}(-[a-z]+)+-[0-9]+$ ]] ); then _topology_region="$RUN_REGION"; fi
+        _topology="" _topology_rc=0
+        for (( _i = 0; _i < ${#_ids[@]}; _i += 100 )); do
+            # AWS_CLI_SESSION_ID_DISABLED: AWS CLI v2 then writes no session cache under $HOME.
+            _answer="$(AWS_CLI_SESSION_ID_DISABLED=true aws ec2 describe-instance-topology ${_topology_region:+--region "$_topology_region"} \
+                --instance-ids "${_ids[@]:_i:100}" --query 'Instances[].NetworkNodes' --output text \
+                --cli-connect-timeout 5 --cli-read-timeout 10 2>&1)" || { _topology_rc=$?; _topology="$_answer"; break; }
+            _topology+="${_answer}"$'\n'
+        done
+        if [ "$_topology_rc" -ne 0 ]; then
+            _code="$(printf '%s\n' "$_topology" | grep -oE 'An error occurred \([A-Za-z0-9.]+\)' | head -1 | sed -E 's/^An error occurred \((.*)\)$/\1/')"
+            _hint=""
+            case "$_code" in *Unauthorized*|*AccessDenied*) _hint="; the node's role needs ec2:DescribeInstanceTopology";; esac
+            echo "NOTE: network nodes not recorded: DescribeInstanceTopology failed (${_code:-exit ${_topology_rc}})${_hint}." >&2
+        else
+            read -r NETWORK_INSTANCES NETWORK_LAYER1 NETWORK_LAYER2 NETWORK_LAYER3 NETWORK_LAYER4 <<< "$(printf '%s\n' "$_topology" | awk '
+                $1 ~ /^nn-[0-9a-f]+$/ && $2 ~ /^nn-[0-9a-f]+$/ && $3 ~ /^nn-[0-9a-f]+$/ {
+                    n++; for (l = 1; l <= 3; l++) if (!seen[l, $l]++) c[l]++
+                    if ($4 ~ /^nn-[0-9a-f]+$/) { n4++; if (!seen[4, $4]++) c[4]++ }
+                }
+                END { if (n) printf "%d %d %d %d %s\n", n, c[1], c[2], c[3], (n4 == n ? c[4] : "") }')"
+            [ -n "$NETWORK_INSTANCES" ] || echo "NOTE: network nodes not recorded: DescribeInstanceTopology described none of the instances." >&2
+        fi
+    fi
+fi
 
 # --- Fallback: recover OpenRadioss result metrics from the engine log --------
 # When a value wasn't supplied (flag or env), parse the OpenRadioss engine log
@@ -436,6 +524,16 @@ case "$_stack_given" in *" pc_version "*) ;; *) add_s "pc_version" "$PC_VERSION"
 case "$_stack_given" in *" efa_installer_version "*) ;; *) add_s "efa_installer_version" "$EFA_INSTALLER_VERSION";; esac
 case "$_stack_given" in *" kernel "*) ;; *) add_s "kernel" "$KERNEL";; esac
 case "$_stack_given" in *" cuda_version "*) ;; *) add_s "cuda_version" "$CUDA_VERSION";; esac
+# The placement group and the network nodes. A --char or --metric of one of these names given by the caller (not
+# empty) wins: the item holds each name once.
+_placement_given=" "
+for _pair in "${EXTRA_CHARS[@]:-}" "${EXTRA_METRICS[@]:-}"; do case "$_pair" in ?*=?*) _placement_given+="${_pair%%=*} ";; esac; done
+case "$_placement_given" in *" placement_group "*) ;; *) add_s "placement_group" "$PLACEMENT_GROUP";; esac
+case "$_placement_given" in *" network_nodes_layer1 "*) ;; *) add_n "network_nodes_layer1" "$NETWORK_LAYER1";; esac
+case "$_placement_given" in *" network_nodes_layer2 "*) ;; *) add_n "network_nodes_layer2" "$NETWORK_LAYER2";; esac
+case "$_placement_given" in *" network_nodes_layer3 "*) ;; *) add_n "network_nodes_layer3" "$NETWORK_LAYER3";; esac
+case "$_placement_given" in *" network_nodes_layer4 "*) ;; *) add_n "network_nodes_layer4" "$NETWORK_LAYER4";; esac
+case "$_placement_given" in *" network_instances_found "*) ;; *) add_n "network_instances_found" "$NETWORK_INSTANCES";; esac
 add_n "num_cores"            "$NUM_CORES"
 add_n "num_instances"        "$NUM_INSTANCES"
 add_n "cores_per_node"       "$CORES_PER_NODE"
