@@ -38,7 +38,7 @@
 # parameters"). DEV_SETTINGS=0 runs the case's defaults (Morton partitioning).
 #
 # Launcher (LAUNCHER=auto): hpc7a (AMD EPYC 9R14) runs
-#   srun --mpi=pmix --cpu-bind=verbose,cores --distribution=block:block
+#   srun --mpi=pmix --cpu-bind=verbose,map_cpu:0,1,...,191 --distribution=block:block
 # and every other node runs Open MPI's own
 #   $MPI_HOME/bin/mpirun --bind-to core --map-by core
 # Both place ranks 0-191 on the cores of the first node in order, and so on.
@@ -183,7 +183,7 @@ ENVV=(OMP_NUM_THREADS=1)
 (( NN > 1 )) && ENVV+=(FI_PROVIDER=efa)
 for kv in "${ENVV[@]}"; do export "$kv"; done
 case "$LAUNCHER" in
-  srun)   L=(srun --mpi=pmix -n "$NP" --cpu-bind=verbose,cores --distribution=block:block) ;;
+  srun)   L=(srun --mpi=pmix -n "$NP" --cpu-bind=verbose,map_cpu:"$(seq -s, 0 $((RPN - 1)))" --distribution=block:block) ;;
   mpirun) L=("$MPI_HOME/bin/mpirun" -n "$NP" --bind-to core --map-by core --report-bindings)
           for kv in "${ENVV[@]}"; do L+=(-x "$kv"); done ;;
   *) die "LAUNCHER must be auto, srun or mpirun" ;;
