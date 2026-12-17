@@ -19,6 +19,11 @@ OptiStruct, STAR-CCM+, WRF, GROMACS, OpenRadioss, LAMMPS, NAMD**.
 > recorder yet, and its launch scripts therefore do not call one. QE runs
 > contribute nothing to the dataset until that is added. See
 > [`apps/QuantumEspresso/README.md`](QuantumEspresso/README.md).
+>
+> **Exception: code_saturne.** `apps/CodeSaturne` does not ship a recorder yet
+> either, and its benchmark scripts do not call one. They write each run's
+> average time step to `results.csv` in the run directory. See
+> [`apps/CodeSaturne/README.md`](CodeSaturne/README.md).
 
 ---
 
@@ -201,7 +206,8 @@ Either way nothing fails and you keep the JSON.
 **You normally don't need to do anything.** Every benchmark launch script under
 `apps/` calls its app's `record-benchmark.sh` automatically, right after the
 solve, except those of Abaqus (`Abaqus.sbatch`), Quantum ESPRESSO
-(`qe-benchmark.sbatch`, noted above), STREAM (`stream.sbatch`) and SIMULIA
+(`qe-benchmark.sbatch`, noted above), code_saturne (`code_saturne-benchmark.sbatch`,
+noted above), STREAM (`stream.sbatch`) and SIMULIA
 PowerFLOW (`PowerFlow.sbatch`), which ship no recorder, and STAR-CCM+'s
 `submit_server.sbatch` scripts, which start a server for an interactive client
 rather than a benchmark run. Just run the benchmark as
