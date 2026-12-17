@@ -54,6 +54,7 @@ readonly APP_TABLE_SEGMENT="Wrf"   # matches Python str.capitalize("wrf")
 
 SOURCE="${SOURCE:-Community}"
 REGION="${DYNAMODB_REGION:-us-east-1}"
+RUN_REGION="${RUN_REGION:-}"
 TABLE=""
 OUTDIR="${PWD}"
 DRY_RUN=0
@@ -93,6 +94,9 @@ OPTIONS
                               Becomes External_<LABEL>_Wrf + provenance.
     --table NAME              Override the destination table name entirely.
     --region REGION           AWS region of the table (default: us-east-1).
+    --run-region REGION       AWS Region the run was made in (or RUN_REGION;
+                              default: the instance metadata's
+                              placement/region). --region is the table's.
     --id ID                   Record id (DynamoDB key). Auto-generated if omitted.
                               A row is written once. To replay a run that has
                               a row, give its record id here (the table then
@@ -146,6 +150,7 @@ while [ $# -gt 0 ]; do
         --source)             SOURCE="$2"; shift 2;;
         --table)              TABLE="$2"; shift 2;;
         --region)             REGION="$2"; shift 2;;
+        --run-region)         RUN_REGION="$2"; shift 2;;
         --id)                 RECORD_ID="$2"; shift 2;;
         --instance-type)      INSTANCE_TYPE="$2"; shift 2;;
         --os)                 OPERATING_SYSTEM="$2"; shift 2;;
@@ -192,6 +197,14 @@ imds_instance_type() {
     itype="$(imds instance-type)"
     if ( LC_ALL=C; [[ "$itype" =~ ^[a-z][a-z0-9-]*\.[a-z0-9-]+$ ]] ); then printf '%s' "$itype"; fi
 }
+# imds_region: the Region the instance runs in, from the instance metadata, when the
+# answer is a Region name (eu-north-1, us-gov-west-1; tested in the C locale too).
+# Anything else counts as none: the record then holds no region.
+imds_region() {
+    local region
+    region="$(imds placement/region)"
+    if ( LC_ALL=C; [[ "$region" =~ ^[a-z]{2}(-[a-z]+)+-[0-9]+$ ]] ); then printf '%s' "$region"; fi
+}
 json_escape() { local s="${1//\\/\\\\}"; printf '%s' "${s//\"/\\\"}"; }
 is_number() { [[ "$1" =~ ^-?[0-9]+([.][0-9]+)?$ ]]; }
 
@@ -233,6 +246,16 @@ add_char() {
 }
 
 [ -n "$INSTANCE_TYPE" ]    || INSTANCE_TYPE="$(imds_instance_type)"
+# The Region the run was made in (--run-region or RUN_REGION, else the instance metadata's); --region is the
+# table's. A given value must be a Region name: otherwise it is left out, and the instance metadata is not asked.
+if [ -n "$RUN_REGION" ]; then
+    if ! ( LC_ALL=C; [[ "$RUN_REGION" =~ ^[a-z]{2}(-[a-z]+)+-[0-9]+$ ]] ); then
+        echo "WARN: region: '${RUN_REGION}' is not a Region name; left out." >&2
+        RUN_REGION=""
+    fi
+else
+    RUN_REGION="$(imds_region)"
+fi
 [ -n "$NUM_CORES" ]        || NUM_CORES="${SLURM_NTASKS:-${SLURM_NPROCS:-}}"
 [ -n "$NUM_INSTANCES" ]    || NUM_INSTANCES="${SLURM_JOB_NUM_NODES:-}"
 if [ -z "$OPERATING_SYSTEM" ] && [ -r /etc/os-release ]; then
@@ -332,6 +355,10 @@ add_s "record_id"            "$RECORD_ID"
 add_s "application"          "$APPLICATION"
 add_s "benchmark_case"       "$BENCHMARK_CASE"
 add_s "instance_type"        "$INSTANCE_TYPE"
+# A --char region=... given by the caller (not empty) wins: the item holds one region.
+_region_char=0
+for _pair in "${EXTRA_CHARS[@]:-}"; do case "$_pair" in region=?*) _region_char=1;; esac; done
+[ "$_region_char" -eq 1 ] || add_s "region" "$RUN_REGION"
 add_s "operating_system"     "$OPERATING_SYSTEM"
 add_n "num_cores"            "$NUM_CORES"
 add_n "num_instances"        "$NUM_INSTANCES"
