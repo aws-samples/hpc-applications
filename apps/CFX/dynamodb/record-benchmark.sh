@@ -97,6 +97,7 @@ TIME_TO_SOLUTION="${TIME_TO_SOLUTION:-}"
 # CFX dataset characteristics (env-overridable so a launch script can export them).
 DISCIPLINE="CFD"          # always true for CFX; override if you must
 ANALYSIS_TYPE="${ANALYSIS_TYPE:-}"
+MPI_LIBFABRIC="${MPI_LIBFABRIC:-}"
 TURBULENCE_MODEL="${TURBULENCE_MODEL:-}"
 SOLVER_TYPE="${SOLVER_TYPE:-}"
 MESH_CELLS_MILLION="${MESH_CELLS_MILLION:-}"
@@ -191,6 +192,12 @@ OPTIONS
     --solver-type T           steady | transient; coupled/segregated.
     --analysis-type T         steady | transient | RANS | ...
     --discipline D            Defaults to CFD.
+    --mpi-libfabric NAME      The libfabric the MPI used: bundled (the one
+                              shipped with the MPI) or system (the node's, such
+                              as the EFA installer's) (or MPI_LIBFABRIC;
+                              default, for Intel MPI: from
+                              I_MPI_OFI_LIBRARY_INTERNAL, 0 for system and 1 for
+                              bundled).
     --metric NAME=VALUE       Any extra numeric performance metric (repeatable).
     --char NAME=VALUE         Any extra dataset characteristic (repeatable).
                               Stored as text, but as a number (a plain decimal,
@@ -274,6 +281,7 @@ while [ $# -gt 0 ]; do
         --solver-type)        SOLVER_TYPE="$2"; shift 2;;
         --analysis-type)      ANALYSIS_TYPE="$2"; shift 2;;
         --discipline)         DISCIPLINE="$2"; shift 2;;
+        --mpi-libfabric)      MPI_LIBFABRIC="$2"; shift 2;;
         --metric)             EXTRA_METRICS+=("$2"); shift 2;;
         --char)               EXTRA_CHARS+=("$2"); shift 2;;
         --put)                DO_PUT="yes"; shift;;
@@ -787,6 +795,31 @@ add_n "mesh_cells_million"   "$MESH_CELLS_MILLION"
 for pair in "${EXTRA_CHARS[@]:-}"; do [ -n "$pair" ] && add_kv add_char "$pair"; done
 # Application-specific setting (CFX version is an ingested extra attribute)
 add_s "cfx_version"          "$ENGINE_VERSION"
+# The libfabric the run's MPI used: --mpi-libfabric (or MPI_LIBFABRIC) as given, bundled (the one shipped with the
+# MPI) or system (the node's, such as the EFA installer's); else, for Intel MPI, from I_MPI_OFI_LIBRARY_INTERNAL in
+# this environment (0, no, off or disable: system; 1, yes, on or enable: bundled), which the job sets to choose one.
+# A given value of another form is left out, with a WARN, and the environment is then not read for it; for Intel MPI
+# with neither, a NOTE says so. A --char or --metric mpi_libfabric given by the caller (not empty) wins: the item
+# holds the name once.
+_libfabric_given=0
+for _pair in "${EXTRA_CHARS[@]:-}" "${EXTRA_METRICS[@]:-}"; do case "$_pair" in mpi_libfabric=?*) _libfabric_given=1;; esac; done
+_mpi_libfabric=""
+if [ "$_libfabric_given" -eq 0 ] && [ -n "$MPI_LIBFABRIC" ]; then
+    case "$MPI_LIBFABRIC" in
+        bundled|system) _mpi_libfabric="$MPI_LIBFABRIC";;
+        *) echo "WARN: mpi_libfabric: '${MPI_LIBFABRIC}' is not bundled or system; left out." >&2;;
+    esac
+elif [ "$_libfabric_given" -eq 0 ]; then
+    case "$(printf '%s' "$MPI_IMPLEMENTATION" | LC_ALL=C tr '[:upper:]' '[:lower:]')" in
+        *intel*)
+            case "$(printf '%s' "${I_MPI_OFI_LIBRARY_INTERNAL:-}" | LC_ALL=C tr '[:upper:]' '[:lower:]')" in
+                0|no|off|disable) _mpi_libfabric="system";;
+                1|yes|on|enable)  _mpi_libfabric="bundled";;
+                *) echo "NOTE: mpi_libfabric not recorded: I_MPI_OFI_LIBRARY_INTERNAL is not set to on or off; pass --mpi-libfabric bundled or system." >&2;;
+            esac;;
+    esac
+fi
+add_s "mpi_libfabric" "$_mpi_libfabric"
 # Provenance (tags this row as an external contribution from <source>)
 add_s "provenance_origin"    "external"
 add_s "provenance_source_id" "$SOURCE"
