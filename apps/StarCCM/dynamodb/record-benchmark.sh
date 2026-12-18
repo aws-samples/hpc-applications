@@ -23,7 +23,7 @@
 #   instance_type, operating_system, num_cores, num_instances, libraries
 # Strongly recommended (this is what makes the row USEFUL for training):
 #   benchmark_case            the case/dataset name (e.g. lemans_poly_17m)
-#   time_to_solution_seconds  total solver wall-clock time (the model's target)
+#   time_to_solution_seconds  the -benchmark report's time, or the wall clock
 #   mesh_cells_million        mesh size in millions of cells
 # Optional but valuable:
 #   turbulence_model, solver_type, analysis_type, starccm_version, cores_per_node
@@ -93,6 +93,7 @@ CONCURRENCY_AT_START="${CONCURRENCY_AT_START:-}"
 CONCURRENCY_AT_END="${CONCURRENCY_AT_END:-}"
 ENGINE_VERSION="${STARCCM_VERSION:-}"
 TIME_TO_SOLUTION="${TIME_TO_SOLUTION:-}"
+BENCHMARK_XML="${BENCHMARK_XML:-}"
 
 # STAR-CCM+ dataset characteristics (env-overridable so a launch script can export them).
 DISCIPLINE="CFD"          # always true for STAR-CCM+; override if you must
@@ -169,7 +170,7 @@ OPTIONS
 
   Result + dataset description (recommended):
     --case NAME               Benchmark case / dataset id (e.g. lemans_poly_17m).
-    --time-to-solution SEC    Total solver wall-clock seconds (the model target).
+    --time-to-solution SEC    Wall-clock time; the --benchmark-xml time wins.
     --concurrency-at-start N  Jobs running on the cluster when the timed phase
                               started, this one included (or
                               CONCURRENCY_AT_START; e.g. squeue -h -t
@@ -233,6 +234,19 @@ OPTIONS
     --run-dir DIR             Dir to scan for the solver .log when metrics aren't
                               supplied (default: current dir). Lets a launch
                               script call the recorder with no arguments.
+    --benchmark-xml FILE      The XML report of a STAR-CCM+ -benchmark run (or
+                              BENCHMARK_XML); no report is read unless one is
+                              named. When it holds one sample, the time is its
+                              AverageElapsedTime x NumberOfSampleIterations (the
+                              timed iterations, after the pre-iterations), a
+                              time given is kept as starccm_wall_seconds, and
+                              seconds_per_iteration, timed_iterations,
+                              pre_iterations, preclear and
+                              benchmark_sample_seconds are recorded with it. A
+                              run whose report time is more than 5% from its
+                              SampleElapsedTime is not recorded: the recorder
+                              prints an ERROR and exits 1, with no JSON, in
+                              every mode.
     --out DIR                 Directory for the saved JSON (default: current dir).
     -h, --help                Show this help.
 EOF
@@ -274,6 +288,7 @@ while [ $# -gt 0 ]; do
         --no-put)             DO_PUT="no"; shift;;
         --dry-run)            DRY_RUN=1; shift;;
         --run-dir)            RUN_DIR="$2"; shift 2;;
+        --benchmark-xml)      BENCHMARK_XML="$2"; shift 2;;
         --out)                OUTDIR="$2"; shift 2;;
         -h|--help)            usage; exit 0;;
         *) echo "ERROR: unknown option '$1' (try --help)" >&2; exit 2;;
@@ -529,14 +544,82 @@ if [ -n "$INSTANCE_IDS" ]; then
     fi
 fi
 
+# --- The -benchmark report: the timed iterations' time -----------------------
+# A STAR-CCM+ -benchmark run writes an XML report. It is read only when named (--benchmark-xml FILE or BENCHMARK_XML):
+# the launchers run in the submit directory, where an earlier run's report can be. When its <BenchmarkSamples> holds
+# one <Sample> with AverageElapsedTime (the seconds per timed iteration), NumberOfSampleIterations and
+# SampleElapsedTime above 0, the time is AverageElapsedTime x NumberOfSampleIterations: the timed iterations' time,
+# after the pre-iterations, which Siemens's benchmark protocol reports (to three decimals). A time given
+# (--time-to-solution or TIME_TO_SOLUTION: the launchers give the wall clock around starccm+) is then kept as
+# starccm_wall_seconds, and the sample's values, NumberOfPreSteps and the -preclear argument are recorded with it
+# (below). When that time and SampleElapsedTime differ by more than 5% of SampleElapsedTime, the run is not recorded,
+# in every mode. awk reads the report in the C locale as one line, each line's carriage return taken off, so its line
+# layout does not matter; a value of another form is left out.
+_ccm_wall="" _ccm_avg="" _ccm_n="" _ccm_pre="" _ccm_preclear="" _ccm_sample=""
+if [ -n "$BENCHMARK_XML" ]; then
+    _ccm_report=""
+    if [ -f "$BENCHMARK_XML" ] && [ -r "$BENCHMARK_XML" ]; then
+        _ccm_report="$(LC_ALL=C awk '
+            function tag(t, name,    v) {
+                if (!match(t, "<" name "[ >][^<]*</" name ">")) return ""
+                v = substr(t, RSTART, RLENGTH); sub(/^<[^>]*>/, "", v); sub(/<.*$/, "", v)
+                gsub(/^[ \t]+|[ \t]+$/, "", v); return v
+            }
+            function above0(v) { return (v ~ /^[0-9]+([.][0-9]+)?$/ && v + 0 > 0) ? v : "-" }
+            { sub(/\r$/, ""); s = s " " $0 }
+            END {
+                n = 0; t = ""; b = index(s, "<BenchmarkSamples"); e = index(s, "</BenchmarkSamples>")
+                if (b && e > b) {
+                    t = substr(s, b, e - b); u = t
+                    while (match(u, /<Sample[ >]/)) { n++; u = substr(u, RSTART + RLENGTH) }
+                }
+                i = tag(t, "NumberOfSampleIterations"); i = (i ~ /^[0-9]+$/ && i + 0 > 0) ? i + 0 : "-"
+                p = tag(t, "NumberOfPreSteps"); p = (p ~ /^[0-9]+$/) ? p + 0 : "-"
+                c = "-"
+                if (match(s, /<argument[^>]*key="-preclear"[^>]*>/)) {
+                    a = substr(s, RSTART, RLENGTH)
+                    if (match(a, /value="[^"]*"/)) c = tolower(substr(a, RSTART + 7, RLENGTH - 8))
+                    if (c != "true" && c != "false") c = "-"
+                }
+                print n, above0(tag(t, "AverageElapsedTime")), i, above0(tag(t, "SampleElapsedTime")), p, c
+            }' "$BENCHMARK_XML" 2>/dev/null)"
+    fi
+    read -r _ccm_s _ccm_a _ccm_i _ccm_e _ccm_p _ccm_c <<< "$_ccm_report"
+    if [ -z "$_ccm_report" ]; then
+        echo "NOTE: timed_iterations not recorded: ${BENCHMARK_XML} cannot be read." >&2
+    elif [ "$_ccm_s" -gt 1 ]; then
+        echo "NOTE: timed_iterations not recorded: ${BENCHMARK_XML} holds ${_ccm_s} samples, not one." >&2
+    elif [ "$_ccm_a" = "-" ] || [ "$_ccm_i" = "-" ] || [ "$_ccm_e" = "-" ]; then
+        echo "NOTE: timed_iterations not recorded: ${BENCHMARK_XML} holds no sample with AverageElapsedTime," \
+             "NumberOfSampleIterations and SampleElapsedTime above 0." >&2
+    else
+        read -r _ccm_time _ccm_avg _ccm_sample _ccm_gate <<< "$(LC_ALL=C awk -v a="$_ccm_a" -v n="$_ccm_i" \
+                -v s="$_ccm_e" '
+            function plain(x, f,    v) { v = sprintf(f, x); sub(/0+$/, "", v); sub(/[.]$/, "", v); return v }
+            BEGIN {
+                d = a * n - s; if (d < 0) d = -d
+                print plain(a * n, "%.3f"), plain(a, "%.6f"), plain(s, "%.3f"), (d > 0.05 * s ? "far" : "near")
+            }')"
+        if [ "$_ccm_gate" != "near" ]; then
+            echo "ERROR: ${BENCHMARK_XML}: AverageElapsedTime x NumberOfSampleIterations (${_ccm_time} s) and" \
+                 "SampleElapsedTime (${_ccm_sample} s) differ by more than 5%; nothing recorded." >&2
+            exit 1
+        fi
+        _ccm_wall="$TIME_TO_SOLUTION"
+        TIME_TO_SOLUTION="$_ccm_time"
+        _ccm_n="$_ccm_i"
+        [ "$_ccm_p" = "-" ] || _ccm_pre="$_ccm_p"
+        [ "$_ccm_c" = "-" ] || _ccm_preclear="$_ccm_c"
+    fi
+fi
 # --- Fallback: recover STAR-CCM+ result metrics from the solver .log ---------
 # Conservative by design. STAR-CCM+ batch logs report elapsed time positionally
 # inside the residual table (a "Total Solver Elapsed Time (hr)" COLUMN whose
 # repeating header line lists column names, not a value), so a plain text match
 # would wrongly pick up a header token. We therefore only accept a genuine
 # labelled summary of the form "... Elapsed Time ... : <number>" and skip the
-# residual-table header/monitor lines. The launch script exports the wall-clock
-# TIME_TO_SOLUTION, which is authoritative; this fallback stays silent otherwise.
+# residual-table header/monitor lines. It runs only when neither the caller nor
+# the -benchmark report (above) gave a time; it stays silent otherwise.
 if [ -z "$TIME_TO_SOLUTION" ]; then
     _ccmln="$(grep -rhiE 'elapsed time' "$RUN_DIR"/*.log 2>/dev/null \
              | grep -viE 'Iteration|Continuity|momentum|per Time Step|Monitor' \
@@ -728,6 +811,20 @@ case "$_concurrency_given" in *" concurrency_at_end "*) ;; *) add_n "concurrency
 for pair in "${EXTRA_METRICS[@]:-}"; do [ -n "$pair" ] && add_kv add_n "$pair"; done
 # Dataset characteristics
 add_s "discipline"           "$DISCIPLINE"
+# The -benchmark report's values (read above), each unless a --char or --metric of its name given by the caller (not
+# empty) wins: the item holds each name once. preclear is a boolean.
+_ccm_given=" "
+for _pair in "${EXTRA_CHARS[@]:-}" "${EXTRA_METRICS[@]:-}"; do case "$_pair" in ?*=?*) _ccm_given+="${_pair%%=*} ";; esac; done
+for _ccm_pair in "seconds_per_iteration:$_ccm_avg" "timed_iterations:$_ccm_n" "pre_iterations:$_ccm_pre" \
+        "benchmark_sample_seconds:$_ccm_sample" "starccm_wall_seconds:$_ccm_wall"; do
+    _ccm_name="${_ccm_pair%%:*}" _ccm_value="${_ccm_pair#*:}"
+    case "$_ccm_given" in *" ${_ccm_name} "*) continue;; esac
+    add_n "$_ccm_name" "$_ccm_value"
+done
+case "$_ccm_given" in
+    *" preclear "*) ;;
+    *) [ -z "$_ccm_preclear" ] || ITEM_LINES+=("    \"preclear\": {\"BOOL\": ${_ccm_preclear}}");;
+esac
 add_s "analysis_type"        "$ANALYSIS_TYPE"
 add_s "turbulence_model"     "$TURBULENCE_MODEL"
 add_s "solver_type"          "$SOLVER_TYPE"
