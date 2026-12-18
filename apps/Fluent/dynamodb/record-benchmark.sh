@@ -83,6 +83,7 @@ DO_PUT="auto"           # auto | yes | no
 
 # Canonical fields (may be supplied via flag or environment).
 INSTANCE_TYPE="${INSTANCE_TYPE:-}"
+THP_ENABLED="${THP_ENABLED:-}"
 OPERATING_SYSTEM="${OPERATING_SYSTEM:-}"
 CLUSTER_PLATFORM="${CLUSTER_PLATFORM:-}"
 PC_VERSION="${PC_VERSION:-}"
@@ -157,6 +158,11 @@ OPTIONS
   Core run configuration (auto-detected on SLURM/EC2 when omitted):
     --instance-type TYPE      EC2 instance type (e.g. hpc7a.96xlarge).
     --os NAME                 Operating system (e.g. "Amazon Linux 2").
+    --thp-enabled MODE        Transparent huge pages during the run: always,
+                              madvise or never (or THP_ENABLED; default: the
+                              bracketed word of
+                              /sys/kernel/mm/transparent_hugepage/enabled on the
+                              node that runs this script).
     --num-cores N             Total cores (MPI ranks) used.
     --num-nodes N             Number of instances/nodes used.
     --node-uptimes S[,S...]   Each node's uptime in seconds when the timed phase
@@ -271,6 +277,7 @@ while [ $# -gt 0 ]; do
         --id)                 RECORD_ID="$2"; shift 2;;
         --instance-type)      INSTANCE_TYPE="$2"; shift 2;;
         --os)                 OPERATING_SYSTEM="$2"; shift 2;;
+        --thp-enabled)        THP_ENABLED="$2"; shift 2;;
         --num-cores)          NUM_CORES="$2"; shift 2;;
         --num-nodes)          NUM_INSTANCES="$2"; shift 2;;
         --node-uptimes)       NODE_UPTIMES_SECONDS="$2"; shift 2;;
@@ -766,6 +773,23 @@ case "$_placement_given" in *" network_nodes_layer3 "*) ;; *) add_n "network_nod
 case "$_placement_given" in *" network_nodes_layer4 "*) ;; *) add_n "network_nodes_layer4" "$NETWORK_LAYER4";; esac
 case "$_placement_given" in *" network_instances_found "*) ;; *) add_n "network_instances_found" "$NETWORK_INSTANCES";; esac
 add_n "num_cores"            "$NUM_CORES"
+# The transparent huge pages setting during the run: --thp-enabled or THP_ENABLED as given, else the bracketed word of
+# this node's /sys/kernel/mm/transparent_hugepage/enabled (read under RECORDER_SYSROOT, for tests). Only always,
+# madvise or never counts: a given value of another form is left out with a WARN, and the node is then not read for
+# it; a file of another form gives nothing. A --char or --metric thp_enabled given by the caller (not empty) wins: the
+# item holds the name once.
+if [ -n "$THP_ENABLED" ]; then
+    case "$THP_ENABLED" in
+        always|madvise|never) ;;
+        *) echo "WARN: thp_enabled: '${THP_ENABLED}' is not always, madvise or never; left out." >&2; THP_ENABLED="";;
+    esac
+else
+    THP_ENABLED="$(LC_ALL=C sed -n 's/^[^[]*\[\([^]]*\)\].*$/\1/p' "${RECORDER_SYSROOT:-}/sys/kernel/mm/transparent_hugepage/enabled" 2>/dev/null | head -1)"
+    case "$THP_ENABLED" in always|madvise|never) ;; *) THP_ENABLED="";; esac
+fi
+_thp_given=0
+for _pair in "${EXTRA_CHARS[@]:-}" "${EXTRA_METRICS[@]:-}"; do case "$_pair" in thp_enabled=?*) _thp_given=1;; esac; done
+[ "$_thp_given" -eq 1 ] || add_s "thp_enabled" "$THP_ENABLED"
 add_n "num_instances"        "$NUM_INSTANCES"
 # Each node's uptime when the timed phase started: --node-uptimes or NODE_UPTIMES_SECONDS as given (commas, spaces
 # or newlines between the values), one non-negative number of seconds per node, in the launcher's node order; nothing
