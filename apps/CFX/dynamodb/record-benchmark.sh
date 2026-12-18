@@ -100,6 +100,7 @@ ANALYSIS_TYPE="${ANALYSIS_TYPE:-}"
 TURBULENCE_MODEL="${TURBULENCE_MODEL:-}"
 SOLVER_TYPE="${SOLVER_TYPE:-}"
 MESH_CELLS_MILLION="${MESH_CELLS_MILLION:-}"
+CFX_SOLVER_OUTPUT="${CFX_SOLVER_OUTPUT:-}"
 
 # Directory scanned for the solver .out to recover metrics not passed in
 # (defaults to the current dir, which is the run dir when called from a job).
@@ -179,6 +180,13 @@ OPTIONS
                               CONCURRENCY_AT_END): a whole number. Not read on
                               the node.
     --mesh-cells-million X    Mesh size in millions of cells/nodes.
+    --solver-output FILE      The solver's output file (or CFX_SOLVER_OUTPUT;
+                              default: the last <case>_NNN.out in the run
+                              directory), read for max_iterations (its Maximum
+                              Number of Iterations), reached_max_iterations
+                              (whether the run counted that many outer loop
+                              iterations) and mesh_elements_million (the mesh's
+                              elements, in millions).
     --turbulence-model M      e.g. k-omega-sst, k-epsilon.
     --solver-type T           steady | transient; coupled/segregated.
     --analysis-type T         steady | transient | RANS | ...
@@ -261,6 +269,7 @@ while [ $# -gt 0 ]; do
         --concurrency-at-start) CONCURRENCY_AT_START="$2"; shift 2;;
         --concurrency-at-end) CONCURRENCY_AT_END="$2"; shift 2;;
         --mesh-cells-million) MESH_CELLS_MILLION="$2"; shift 2;;
+        --solver-output)      CFX_SOLVER_OUTPUT="$2"; shift 2;;
         --turbulence-model)   TURBULENCE_MODEL="$2"; shift 2;;
         --solver-type)        SOLVER_TYPE="$2"; shift 2;;
         --analysis-type)      ANALYSIS_TYPE="$2"; shift 2;;
@@ -723,6 +732,56 @@ for pair in "${EXTRA_METRICS[@]:-}"; do [ -n "$pair" ] && add_kv add_n "$pair"; 
 add_s "discipline"           "$DISCIPLINE"
 add_s "analysis_type"        "$ANALYSIS_TYPE"
 add_s "turbulence_model"     "$TURBULENCE_MODEL"
+# The run's length against its configured maximum, and the mesh's element count, from the solver's output file
+# (--solver-output or CFX_SOLVER_OUTPUT, else the last <case>_NNN.out in the run directory): max_iterations, the
+# first "Maximum Number of Iterations = N"; reached_max_iterations, true when the run counted that many "OUTER LOOP
+# ITERATION =" lines or its termination summary names "(Maximum number of outer iterations)", false when it counted
+# fewer and its termination summary names another condition (a run its residual target stopped, for one);
+# mesh_elements_million, the "Global Number of Elements" (a case with several domains), else the domain's "Total
+# Number of Elements", in millions. Nothing is recorded from a file that is not there, and a file given that cannot
+# be read gives a NOTE. A --char or --metric of any of the three names given by the caller (not empty) wins: the item
+# holds each name once.
+_cfx_out="$CFX_SOLVER_OUTPUT"
+if [ -z "$_cfx_out" ]; then
+    for _f in "$RUN_DIR"/*_[0-9][0-9][0-9].out; do [ -f "$_f" ] && _cfx_out="$_f"; done
+elif [ ! -f "$_cfx_out" ] || [ ! -r "$_cfx_out" ]; then
+    echo "NOTE: max_iterations, reached_max_iterations and mesh_elements_million not recorded: cannot read '${_cfx_out}'." >&2
+    _cfx_out=""
+fi
+_cfx_max="" _cfx_reached="" _cfx_elements=""
+if [ -n "$_cfx_out" ]; then
+    read -r _cfx_max _cfx_reached _cfx_elements <<< "$(LC_ALL=C awk '
+        { sub(/\r$/, "") }
+        /^ *Maximum Number of Iterations *= *[0-9]+ *$/ && max == "" { max = $NF }
+        /OUTER LOOP ITERATION =/ { n++ }
+        /Termination and Interrupt Condition Summary/ { summary = 1 }
+        summary && /[(]Maximum number of outer iterations[)]/ { atmax = 1 }
+        /^ *(Total|Global) Number of Elements *= *[0-9]+ *$/ {
+            if ($1 == "Global") g = $NF
+            else if (d == "") d = $NF
+            else if ($NF != d) several = 1
+        }
+        END {
+            reached = "-"
+            if (atmax || (max != "" && n > 0 && n >= max + 0)) reached = "true"
+            else if (max != "" && summary) reached = "false"
+            cells = (g != "" ? g : (several ? "" : d))
+            m = "-"
+            if (cells != "") { m = sprintf("%.6f", cells / 1000000); sub(/0+$/, "", m); sub(/[.]$/, "", m) }
+            printf "%s %s %s\n", (max != "" ? max : "-"), reached, m
+        }' "$_cfx_out" 2>/dev/null)"
+fi
+[ "$_cfx_max" != "-" ] || _cfx_max=""
+[ "$_cfx_reached" != "-" ] || _cfx_reached=""
+[ "$_cfx_elements" != "-" ] || _cfx_elements=""
+_cfx_given=" "
+for _pair in "${EXTRA_CHARS[@]:-}" "${EXTRA_METRICS[@]:-}"; do case "$_pair" in ?*=?*) _cfx_given+="${_pair%%=*} ";; esac; done
+case "$_cfx_given" in *" max_iterations "*) ;; *) add_n "max_iterations" "$_cfx_max";; esac
+case "$_cfx_given" in
+    *" reached_max_iterations "*) ;;
+    *) [ -z "$_cfx_reached" ] || ITEM_LINES+=("    \"reached_max_iterations\": {\"BOOL\": ${_cfx_reached}}");;
+esac
+case "$_cfx_given" in *" mesh_elements_million "*) ;; *) add_n "mesh_elements_million" "$_cfx_elements";; esac
 add_s "solver_type"          "$SOLVER_TYPE"
 add_n "mesh_cells_million"   "$MESH_CELLS_MILLION"
 for pair in "${EXTRA_CHARS[@]:-}"; do [ -n "$pair" ] && add_kv add_char "$pair"; done
