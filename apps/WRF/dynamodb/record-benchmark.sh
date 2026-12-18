@@ -79,6 +79,8 @@ PINNING="${PINNING:-}"
 MPI_IMPLEMENTATION="${MPI_IMPLEMENTATION:-}"
 MPI_VERSION="${MPI_VERSION:-}"
 BENCHMARK_CASE="${BENCHMARK_CASE:-}"
+FABRIC="${FABRIC:-}"
+EFA_BYTES_SENT="${EFA_BYTES_SENT:-}"
 RECORD_ID="${RECORD_ID:-}"
 ENGINE_VERSION="${WRF_VERSION:-}"
 TIME_TO_SOLUTION="${TIME_TO_SOLUTION:-}"
@@ -141,6 +143,15 @@ OPTIONS
                               PATH when that mpirun is the MPI --mpi names, or
                               --mpi is not given.
     --version VER             WRF version (e.g. 4.5).
+    --fabric NAME             The fabric the MPI used between the nodes (or
+                              FABRIC; e.g. efa, tcp, shm on one node, or a
+                              layered libfabric provider such as tcp;ofi_rxm):
+                              up to 32 lowercase letters, digits and _;+-
+                              characters. Not read on the node.
+    --efa-bytes-sent N        Bytes the EFA devices sent during the run, summed
+                              over the nodes (or EFA_BYTES_SENT; each device's
+                              hw_counters/tx_bytes after the run less before): a
+                              whole number. Not read on the node.
 
   Result + dataset description (recommended):
     --case NAME               Benchmark case / dataset id (e.g. CONUS-2.5km).
@@ -222,6 +233,8 @@ while [ $# -gt 0 ]; do
         --mpi)                MPI_IMPLEMENTATION="$2"; shift 2;;
         --mpi-version)        MPI_VERSION="$2"; shift 2;;
         --version)            ENGINE_VERSION="$2"; shift 2;;
+        --fabric)             FABRIC="$2"; shift 2;;
+        --efa-bytes-sent)     EFA_BYTES_SENT="$2"; shift 2;;
         --case)               BENCHMARK_CASE="$2"; shift 2;;
         --time-to-solution)   TIME_TO_SOLUTION="$2"; shift 2;;
         --num-cells-million)  NUM_CELLS_MILLION="$2"; shift 2;;
@@ -626,6 +639,24 @@ _pinning_given=0
 for _pair in "${EXTRA_CHARS[@]:-}" "${EXTRA_METRICS[@]:-}"; do case "$_pair" in pinning=?*) _pinning_given=1;; esac; done
 [ "$_pinning_given" -eq 1 ] || add_s "pinning" "$PINNING"
 ITEM_LINES+=("    \"libraries\": {\"L\": [$libraries_json]}")
+# The fabric the run's MPI used between the nodes, and the bytes the EFA devices sent during the run (summed over the
+# nodes): --fabric and --efa-bytes-sent (or FABRIC and EFA_BYTES_SENT) as given; nothing is read on the node. Only a
+# fabric name (at most 32 lowercase letters, digits and _;+-, tested in the C locale) and a whole number of bytes
+# count: a value of another form is left out, with a WARN. A --char or --metric of either name given by the caller
+# (not empty) wins: the item holds each name once.
+_fabric_form='^[a-z0-9_;+-]{1,32}$'
+if [ -n "$FABRIC" ] && ! ( LC_ALL=C; [[ "$FABRIC" =~ $_fabric_form ]] ); then
+    echo "WARN: fabric: '${FABRIC}' is not a fabric name; left out." >&2
+    FABRIC=""
+fi
+if [ -n "$EFA_BYTES_SENT" ] && ! ( LC_ALL=C; [[ "$EFA_BYTES_SENT" =~ ^[0-9]+$ ]] ); then
+    echo "WARN: efa_bytes_sent: '${EFA_BYTES_SENT}' is not a whole number of bytes; left out." >&2
+    EFA_BYTES_SENT=""
+fi
+_fabric_given=" "
+for _pair in "${EXTRA_CHARS[@]:-}" "${EXTRA_METRICS[@]:-}"; do case "$_pair" in ?*=?*) _fabric_given+="${_pair%%=*} ";; esac; done
+case "$_fabric_given" in *" fabric "*) ;; *) add_s "fabric" "$FABRIC";; esac
+case "$_fabric_given" in *" efa_bytes_sent "*) ;; *) add_n "efa_bytes_sent" "$EFA_BYTES_SENT";; esac
 add_n "time_to_solution_seconds" "$TIME_TO_SOLUTION"
 for pair in "${EXTRA_METRICS[@]:-}"; do [ -n "$pair" ] && add_kv add_n "$pair"; done
 add_s "discipline"           "$DISCIPLINE"
