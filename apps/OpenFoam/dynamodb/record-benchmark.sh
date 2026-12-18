@@ -102,6 +102,10 @@ SOLVER_TYPE="${SOLVER_TYPE:-}"
 ANALYSIS_TYPE="${ANALYSIS_TYPE:-}"
 TURBULENCE_MODEL="${TURBULENCE_MODEL:-}"
 MESH_CELLS_MILLION="${MESH_CELLS_MILLION:-}"
+DECOMPOSITION_SECONDS="${DECOMPOSITION_SECONDS:-}"
+RENUMBER_SECONDS="${RENUMBER_SECONDS:-}"
+POTENTIAL_SECONDS="${POTENTIAL_SECONDS:-}"
+SIMPLEFOAM_SECONDS="${SIMPLEFOAM_SECONDS:-}"
 
 # Directory scanned for the solver log to recover metrics not passed in
 # (defaults to the current dir, which is the run dir when called from a job).
@@ -181,6 +185,18 @@ OPTIONS
                               CONCURRENCY_AT_END): a whole number. Not read on
                               the node.
     --mesh-cells-million X    Mesh size in millions of cells (e.g. 65, 110, 236).
+    --decomposition-seconds S decomposePar's wall-clock seconds (or
+                              DECOMPOSITION_SECONDS), recorded as
+                              decomposition_seconds.
+    --renumber-seconds S      renumberMesh's wall-clock seconds (or
+                              RENUMBER_SECONDS), recorded as renumber_seconds.
+    --potential-seconds S     potentialFoam's wall-clock seconds (or
+                              POTENTIAL_SECONDS), recorded as potential_seconds.
+    --simplefoam-seconds S    simpleFoam's wall-clock seconds (or
+                              SIMPLEFOAM_SECONDS), recorded as
+                              simplefoam_seconds. Each of the four is a
+                              non-negative number of seconds, else left out with
+                              a WARN; none is read on the node.
     --solver NAME             OpenFOAM solver (e.g. simpleFoam).
     --solver-type T           steady | transient; segregated/coupled; pressure-based.
     --analysis-type T         steady | unsteady | transient | RANS | LES.
@@ -267,6 +283,10 @@ while [ $# -gt 0 ]; do
         --concurrency-at-start) CONCURRENCY_AT_START="$2"; shift 2;;
         --concurrency-at-end) CONCURRENCY_AT_END="$2"; shift 2;;
         --mesh-cells-million) MESH_CELLS_MILLION="$2"; shift 2;;
+        --decomposition-seconds) DECOMPOSITION_SECONDS="$2"; shift 2;;
+        --renumber-seconds)   RENUMBER_SECONDS="$2"; shift 2;;
+        --potential-seconds)  POTENTIAL_SECONDS="$2"; shift 2;;
+        --simplefoam-seconds) SIMPLEFOAM_SECONDS="$2"; shift 2;;
         --solver)             SOLVER="$2"; shift 2;;
         --solver-type)        SOLVER_TYPE="$2"; shift 2;;
         --analysis-type)      ANALYSIS_TYPE="$2"; shift 2;;
@@ -734,6 +754,25 @@ for _pair in "${EXTRA_CHARS[@]:-}" "${EXTRA_METRICS[@]:-}"; do case "$_pair" in 
 case "$_concurrency_given" in *" concurrency_at_start "*) ;; *) add_n "concurrency_at_start" "$CONCURRENCY_AT_START";; esac
 case "$_concurrency_given" in *" concurrency_at_end "*) ;; *) add_n "concurrency_at_end" "$CONCURRENCY_AT_END";; esac
 for pair in "${EXTRA_METRICS[@]:-}"; do [ -n "$pair" ] && add_kv add_n "$pair"; done
+# Each phase's wall-clock seconds as given (--decomposition-seconds, --renumber-seconds, --potential-seconds and
+# --simplefoam-seconds, or DECOMPOSITION_SECONDS, RENUMBER_SECONDS, POTENTIAL_SECONDS and SIMPLEFOAM_SECONDS: the
+# launchers time decomposePar, renumberMesh, potentialFoam and simpleFoam), so that the time of a job that starts from
+# a mesh decomposed once beforehand is known apart from the decomposition. Each is a non-negative number of seconds; a
+# value of another form is left out, with a WARN. Nothing is read on the node. A --char or --metric of any of the four
+# names given by the caller (not empty) wins: the item holds each name once.
+_of_phases_given=" "
+for _pair in "${EXTRA_CHARS[@]:-}" "${EXTRA_METRICS[@]:-}"; do case "$_pair" in ?*=?*) _of_phases_given+="${_pair%%=*} ";; esac; done
+for _of_phase in "decomposition_seconds:$DECOMPOSITION_SECONDS" "renumber_seconds:$RENUMBER_SECONDS" \
+        "potential_seconds:$POTENTIAL_SECONDS" "simplefoam_seconds:$SIMPLEFOAM_SECONDS"; do
+    _of_name="${_of_phase%%:*}" _of_value="${_of_phase#*:}"
+    case "$_of_phases_given" in *" ${_of_name} "*) continue;; esac
+    [ -n "$_of_value" ] || continue
+    if ! ( LC_ALL=C; [[ "$_of_value" =~ ^[0-9]+([.][0-9]+)?$ ]] ); then
+        echo "WARN: ${_of_name}: '${_of_value}' is not a number of seconds; left out." >&2
+        continue
+    fi
+    add_n "$_of_name" "$_of_value"
+done
 # Dataset characteristics
 add_s "discipline"           "$DISCIPLINE"
 add_s "solver"               "$SOLVER"
