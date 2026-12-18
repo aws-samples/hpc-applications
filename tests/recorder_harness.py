@@ -48,6 +48,10 @@ UPLOADERS = {
 RUN_ARGS = ("--instance-type", "hpc7a.96xlarge", "--os", "Amazon Linux 2023", "--num-cores", "192",
             "--num-nodes", "1", "--mpi", "openmpi", "--version", "1.0", "--case", "synthetic-case",
             "--time-to-solution", "100", "--source", "TestSuite")
+# The attribute each recorder keeps the time given (--time-to-solution) under: the record's time,
+# time_to_solution_seconds, but for NAMD's, whose time is 86,400 x days/ns and which keeps a time given (NAMD's
+# WallClock) as wallclock_seconds.
+GIVEN_TIME_ATTRIBUTES = {"NAMD": "wallclock_seconds"}
 
 # Host commands the scripts must not find: the stubs stand in for aws and curl, and the scripts read versions and
 # counts from these commands when they are on the PATH.
@@ -282,6 +286,11 @@ def run_recorder(app: str, work: Path, tools: Path, *extra: str, full: bool = Tr
     --out <work>/out, then the extra arguments."""
     args = [*(RUN_ARGS if full else ()), "--run-dir", str(work / "run"), "--out", str(work / "out"), *extra]
     return run(recorder(app), work, tools, *args, **kwargs)
+
+
+def given_time_attribute(app: str) -> str:
+    """The attribute <app>'s recorder keeps the time given (--time-to-solution) under: GIVEN_TIME_ATTRIBUTES."""
+    return GIVEN_TIME_ATTRIBUTES.get(app, "time_to_solution_seconds")
 
 
 def plain(value):

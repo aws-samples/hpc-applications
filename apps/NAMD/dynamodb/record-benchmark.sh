@@ -21,7 +21,7 @@
 #   instance_type, operating_system, num_cores, num_instances, libraries
 # Strongly recommended (this is what makes the row USEFUL for training):
 #   benchmark_case            the dataset/case name (e.g. STMV)
-#   time_to_solution_seconds  total wall-clock time (NAMD's WallClock)
+#   time_to_solution_seconds  seconds per simulated ns (86,400 x days_per_ns)
 #   ns_per_day                NAMD simulation rate (1 / days_per_ns)
 #   days_per_ns               the last "Benchmark time:" line's days/ns
 #   atoms_million             system size in millions of atoms
@@ -175,6 +175,11 @@ OPTIONS
                               CONCURRENCY_AT_END): a whole number. Not read on
                               the node.
     --days-per-ns X           NAMD's days/ns, from its last "Benchmark time:" line.
+                              The record's time, time_to_solution_seconds, is
+                              86,400 x days/ns (seconds per simulated ns) when
+                              the days/ns is above 0; NAMD's WallClock
+                              (--time-to-solution, or namd.out's WallClock:
+                              line) is kept as wallclock_seconds.
     --ns-per-day X            NAMD simulation rate (ns/day); 1 / days-per-ns if omitted.
     --atoms-million X         System size in millions of atoms.
     --analysis-type T         Ensemble / sim type (e.g. NVE, NPT).
@@ -233,7 +238,7 @@ OPTIONS
     -h, --help                Show this help.
 
   From namd.out in the run directory it reads, when not given: the last
-  "Benchmark time:" line's days/ns, WallClock (time_to_solution_seconds), the
+  "Benchmark time:" line's days/ns, WallClock (wallclock_seconds), the
   "Info: <N> ATOMS" line (atoms_million), "Info: NAMD <version> for <platform>"
   (namd_version, namd_platform), the steps run (nsteps: the sum of the "TCL:
   Running for <N> steps" lines when the config runs NAMD with run or minimize
@@ -568,6 +573,16 @@ fi
 if [ -z "$NS_PER_DAY" ] && is_number "${DAYS_PER_NS:-}"; then
     NS_PER_DAY="$(awk -v d="$DAYS_PER_NS" 'BEGIN { if (d + 0 > 0) printf "%.6g", 1 / d }')"
 fi
+# The time is seconds per simulated nanosecond, 86,400 x days/ns (given, or namd.out's last "Benchmark time:" line's),
+# to four decimals with the trailing zeros taken off, when the days/ns is above 0: it compares runs of any length.
+# NAMD's WallClock, given (--time-to-solution or TIME_TO_SOLUTION, which the launcher sets to it) or read from
+# namd.out above, is kept as wallclock_seconds. With no days/ns above 0 there is no time, and a NOTE says so.
+_wallclock="$TIME_TO_SOLUTION"
+TIME_TO_SOLUTION=""
+if is_number "${DAYS_PER_NS:-}"; then
+    TIME_TO_SOLUTION="$(LC_ALL=C awk -v d="$DAYS_PER_NS" 'BEGIN {
+        if (d + 0 > 0) { s = sprintf("%.4f", 86400 * d); sub(/0+$/, "", s); sub(/[.]$/, "", s); print s } }')"
+fi
 
 SOURCE="$(printf '%s' "$SOURCE" | tr -cd '[:alnum:]')"
 [ -n "$SOURCE" ] || SOURCE="Community"
@@ -585,7 +600,7 @@ fi
 if [ "$errors" -ne 0 ]; then echo "Aborting: fill the missing field(s) above. See --help." >&2; exit 1; fi
 
 [ -n "$BENCHMARK_CASE" ]   || echo "NOTE: no --case given; the case/dataset name strongly improves model accuracy." >&2
-[ -n "$TIME_TO_SOLUTION" ] || echo "NOTE: no --time-to-solution given; this is the model's primary target metric." >&2
+[ -n "$TIME_TO_SOLUTION" ] || echo "NOTE: time_to_solution_seconds not recorded: no days/ns above 0 given or in namd.out (the time is 86,400 x days/ns)." >&2
 [ -n "$NS_PER_DAY" ]       || echo "NOTE: no --ns-per-day or --days-per-ns given, and no namd.out gives a days/ns." >&2
 [ -n "$ATOMS_MILLION" ]    || echo "NOTE: no --atoms-million given; system size is a key driver of runtime." >&2
 
@@ -741,6 +756,11 @@ case "$_concurrency_given" in *" concurrency_at_start "*) ;; *) add_n "concurren
 case "$_concurrency_given" in *" concurrency_at_end "*) ;; *) add_n "concurrency_at_end" "$CONCURRENCY_AT_END";; esac
 add_n "ns_per_day"           "$NS_PER_DAY"
 add_n "days_per_ns"          "$DAYS_PER_NS"
+# NAMD's WallClock, kept apart from the time (read above); a --char or --metric wallclock_seconds given by the
+# caller (not empty) wins: the item holds the name once.
+_wallclock_given=" "
+for _pair in "${EXTRA_CHARS[@]:-}" "${EXTRA_METRICS[@]:-}"; do case "$_pair" in ?*=?*) _wallclock_given+="${_pair%%=*} ";; esac; done
+case "$_wallclock_given" in *" wallclock_seconds "*) ;; *) add_n "wallclock_seconds" "$_wallclock";; esac
 add_n "nsteps"               "$NSTEPS"
 add_n "timestep_fs"          "$TIMESTEP_FS"
 add_s "discipline"           "$DISCIPLINE"

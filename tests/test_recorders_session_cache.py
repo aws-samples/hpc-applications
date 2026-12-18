@@ -41,5 +41,5 @@ def test_the_row_is_still_stored(app, tmp_path, tools):
     assert result.returncode == 0, result.stderr
     assert "Stored in DynamoDB" in result.stdout
     (row,) = result.stubs.rows().values()
-    assert (row["instance_type"], row["num_cores"], row["time_to_solution_seconds"]) == ("hpc7a.96xlarge", 192, 100)
+    assert (row["instance_type"], row["num_cores"], row[rh.given_time_attribute(app)]) == ("hpc7a.96xlarge", 192, 100)
     assert row == result.saved_item()

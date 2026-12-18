@@ -66,8 +66,8 @@ def test_a_second_put_of_a_record_id_is_refused_and_says_so(app, tmp_path, tools
             in second.stderr)
     (saved,) = second.saved()
     assert f"The JSON is kept at {saved}." in second.stderr
-    assert second.saved_item()["time_to_solution_seconds"] == 200
-    assert first.stubs.rows(table)[ROW_ID]["time_to_solution_seconds"] == 100
+    assert second.saved_item()[rh.given_time_attribute(app)] == 200
+    assert first.stubs.rows(table)[ROW_ID][rh.given_time_attribute(app)] == 100
     assert "Stored in DynamoDB" not in second.stdout
 
 
@@ -78,7 +78,7 @@ def test_with_put_a_second_put_of_a_record_id_is_an_error(app, tmp_path, tools):
     assert second.returncode == 1, second.stderr
     assert (f"ERROR: {table} already holds record_id={ROW_ID}; nothing was written (a row is written once)."
             in second.stderr)
-    assert first.stubs.rows(table)[ROW_ID]["time_to_solution_seconds"] == 100
+    assert first.stubs.rows(table)[ROW_ID][rh.given_time_attribute(app)] == 100
 
 
 @pytest.mark.parametrize("app", rh.APPS)

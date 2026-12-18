@@ -1711,7 +1711,8 @@ def test_the_contribution_recorder_records_the_run_in_a_dry_run(tmp_path, host_t
         "operating_system": "Synthetic OS 1", "kernel": "6.1.0-synthetic", "num_cores": "192", "num_instances": "1",
         "cores_per_node": "192", "mpi_implementation": "openmpi",
         "libraries": ["mpi:openmpi", "mpi-version:4.1.7", "efa:122.0", "namd:3.0.2"],
-        "time_to_solution_seconds": "12.500000", "ns_per_day": "4", "days_per_ns": "0.25", "nsteps": "1000",
+        "time_to_solution_seconds": "21600", "wallclock_seconds": "12.500000", "ns_per_day": "4",
+        "days_per_ns": "0.25", "nsteps": "1000",
         "timestep_fs": "1", "discipline": "MD", "atoms_million": "0.123456", "namd_version": "3.0.2",
         "namd_platform": "Linux-x86_64-MPI-smp", "provenance_origin": "external", "provenance_source_id": "TestOrg",
         "procs_per_node": "1", "pes_per_proc": "191", "avx512_tiles": "on", "target_cpu": "hpc8a", "isa": "avx512"}

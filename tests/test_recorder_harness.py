@@ -143,7 +143,7 @@ def test_every_recorder_runs_through_the_harness(app, tmp_path, tools):
     assert saved.returncode == 0, saved.stderr
     record = saved.saved_item()
     assert (record["instance_type"], record["num_cores"], record["num_instances"]) == ("hpc7a.96xlarge", 192, 1)
-    assert record["time_to_solution_seconds"] == 100
+    assert record[rh.given_time_attribute(app)] == 100
     shown = rh.run_recorder(app, tmp_path / "show", tools, "--dry-run")
     assert shown.returncode == 0, shown.stderr
     printed = shown.dry_run_item()
