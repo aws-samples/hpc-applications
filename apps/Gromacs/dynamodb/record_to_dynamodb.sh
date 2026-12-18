@@ -44,6 +44,15 @@
 #   GPU_COUNT       (Number)  — appended to the record only if BOTH are set
 #   CUDA_VERSION    (String)
 #
+# The software stack (optional env vars; each one not set is read on this node,
+# under RECORDER_SYSROOT, which is empty but for tests):
+#   CLUSTER_PLATFORM       ParallelCluster or PCS
+#   PC_VERSION             (above) that software's version: ParallelCluster's,
+#                          or the AWS PCS agent's; "unknown" counts as not set
+#   EFA_INSTALLER_VERSION  the EFA installer's version (efa_version is the EFA
+#                          provider's, from fi_info)
+# Each is recorded only when it has a value of its form.
+#
 # Optional env vars (with defaults):
 #   DYNAMODB_TABLE   (default: Gromacs_Benchmarks)
 #   DYNAMODB_REGION  (default: us-east-1)
@@ -100,6 +109,48 @@ if [ -n "${GPU_COUNT:-}" ] && [ -n "${CUDA_VERSION:-}" ]; then
     \"cuda_version\":      {\"S\": \"${CUDA_VERSION}\"}"
 fi
 
+# The software stack: CLUSTER_PLATFORM, PC_VERSION and EFA_INSTALLER_VERSION as the job gives them, each else read on
+# this node, the job's own, under RECORDER_SYSROOT (empty but for tests): /opt/parallelcluster/.bootstrapped
+# (ParallelCluster and its version) or /opt/aws/pcs/version (PCS and its agent's version), and
+# /opt/amazon/efa_installed_packages (the EFA installer's version; efa_version stays the EFA provider's). A value
+# given in another form is left out with a WARN, one read in another form silently, and a field with no value is left
+# out.
+RECORDER_SYSROOT="${RECORDER_SYSROOT:-}"
+_version_form='^[0-9][A-Za-z0-9._+-]{0,31}$'
+_node_platform=""
+_node_pc_version=""
+if [ -f "${RECORDER_SYSROOT}/opt/parallelcluster/.bootstrapped" ]; then
+    _node_platform="ParallelCluster"
+    _node_pc_version="$(grep -oE '[0-9]+\.[0-9]+\.[0-9]+' "${RECORDER_SYSROOT}/opt/parallelcluster/.bootstrapped" 2>/dev/null \
+        | head -1 || true)"
+elif [ -f "${RECORDER_SYSROOT}/opt/aws/pcs/version" ]; then
+    _node_platform="PCS"
+    _node_pc_version="$(grep -m1 -E '^[[:space:]]*(export[[:space:]]+)?AGENT_VERSION=' "${RECORDER_SYSROOT}/opt/aws/pcs/version" \
+        2>/dev/null | sed -E "s/^[^=]*=//; s/^[\"']//; s/[\"'[:space:]].*$//" || true)"
+fi
+_node_efa_installer="$(grep -oE 'EFA installer version: *[^ ]+' "${RECORDER_SYSROOT}/opt/amazon/efa_installed_packages" \
+    2>/dev/null | awk '{print $NF}' | head -1 || true)"
+STACK_FIELDS=""
+_stack_field() {   # _stack_field <field> <value given> <value read> <regex> <what>
+    local value="$2"
+    if [ -n "$value" ]; then
+        if ! ( LC_ALL=C; [[ "$value" =~ $4 ]] ); then
+            echo "WARN: $1: '$value' is not $5; left out." >&2
+            return 0
+        fi
+    else
+        value="$3"
+        ( LC_ALL=C; [[ "$value" =~ $4 ]] ) || return 0
+    fi
+    printf -v value '    %-21s {"S": "%s"},' "\"$1\":" "$value"
+    STACK_FIELDS+="${STACK_FIELDS:+$'\n'}${value}"
+}
+_pc_given="${PC_VERSION:-}"
+[ "$_pc_given" != unknown ] || _pc_given=""
+_stack_field cluster_platform "${CLUSTER_PLATFORM:-}" "$_node_platform" '^[A-Za-z0-9._-]{1,32}$' "a platform name"
+_stack_field pc_version "$_pc_given" "$_node_pc_version" "$_version_form" "a version"
+_stack_field efa_installer_version "${EFA_INSTALLER_VERSION:-}" "$_node_efa_installer" "$_version_form" "a version"
+
 cat > "${DYNAMO_FILE}" <<DYNEOF
 {
     "job_id":             {"S": "${SLURM_JOB_ID}"},
@@ -119,7 +170,7 @@ ${MPI_VERSION_FIELD}
     "efa_version":        {"S": "${EFA_VERSION}"},
     "kernel":             {"S": "${KERNEL_VERSION}"},
     "os":                 {"S": "${OS_PRETTY}"},
-    "pc_version":         {"S": "${PC_VERSION}"},
+${STACK_FIELDS}
     "region":             {"S": "${REGION}"},
     "atoms":              {"N": "${ATOMS}"},
     "nsteps":             {"N": "${LOOP_STEPS}"},

@@ -41,7 +41,9 @@ Tracking benchmark results in DynamoDB makes it easy to:
 | `efa_version` | S | EFA libfabric provider version |
 | `kernel` | S | `uname -r` |
 | `os` | S | `/etc/os-release` PRETTY_NAME |
-| `pc_version` | S | ParallelCluster cookbook version |
+| `cluster_platform` | S | `ParallelCluster` or `PCS` (`CLUSTER_PLATFORM`, or read on the node); left out when neither is found |
+| `pc_version` | S | ParallelCluster's version, or the AWS PCS agent's; left out when neither is found |
+| `efa_installer_version` | S | The EFA installer's version (`EFA_INSTALLER_VERSION`, or `/opt/amazon/efa_installed_packages`); left out when not found |
 | `region` | S | AWS region from IMDSv2 |
 | `atoms` | N | Atoms in the simulation |
 | `nsteps` | N | Timesteps actually run (from `md.log`) |

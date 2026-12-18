@@ -42,23 +42,44 @@ imds_token=$(curl -fs --connect-timeout 2 --max-time 5 -X PUT "http://169.254.16
 region=$(curl -fs --connect-timeout 2 --max-time 5 -H "X-aws-ec2-metadata-token: ${imds_token}" http://169.254.169.254/latest/meta-data/placement/availability-zone) || region=""
 ( LC_ALL=C; [[ "${region}" =~ ^[a-z]{2}(-[a-z0-9]+)+$ ]] ) || region=""
 
-# Detect cluster platform: ParallelCluster or PCS
-if [ -f /opt/parallelcluster/.bootstrapped ]; then
-    pc_version=$(cat /opt/parallelcluster/.bootstrapped | sed "s/aws-parallelcluster-cookbook-//g")
-    cluster_platform="ParallelCluster"
-elif [ -f /opt/aws/pcs/version ]; then
-    pc_version=$(grep AGENT_VERSION /opt/aws/pcs/version | cut -d"'" -f2)
-    pc_version="PCS-agent-${pc_version}"
-    # Try to get cluster name from Slurm
-    cluster_name=$(scontrol show config 2>/dev/null | grep ClusterName | awk '{print $3}')
-    if [ -n "$cluster_name" ]; then
-        pc_version="${pc_version} (${cluster_name})"
-    fi
-    cluster_platform="PCS"
-else
-    pc_version="Unknown"
-    cluster_platform="Unknown"
+# The software stack: CLUSTER_PLATFORM, PC_VERSION and EFA_INSTALLER_VERSION as the job gives them, each else read on
+# this node, the job's own, under RECORDER_SYSROOT (empty but for tests): /opt/parallelcluster/.bootstrapped
+# (ParallelCluster and its version) or /opt/aws/pcs/version (PCS and its agent's version), and
+# /opt/amazon/efa_installed_packages (the EFA installer's version; efa_version stays the EFA provider's). A value
+# given in another form is left out with a WARN, one read in another form silently, and a field with no value is left
+# out.
+recorder_sysroot="${RECORDER_SYSROOT:-}"
+version_form='^[0-9][A-Za-z0-9._+-]{0,31}$'
+node_platform=""
+node_pc_version=""
+if [ -f "${recorder_sysroot}/opt/parallelcluster/.bootstrapped" ]; then
+    node_platform="ParallelCluster"
+    node_pc_version=$(grep -oE '[0-9]+\.[0-9]+\.[0-9]+' "${recorder_sysroot}/opt/parallelcluster/.bootstrapped" 2>/dev/null \
+        | head -1)
+elif [ -f "${recorder_sysroot}/opt/aws/pcs/version" ]; then
+    node_platform="PCS"
+    node_pc_version=$(grep -m1 -E '^[[:space:]]*(export[[:space:]]+)?AGENT_VERSION=' "${recorder_sysroot}/opt/aws/pcs/version" \
+        2>/dev/null | sed -E "s/^[^=]*=//; s/^[\"']//; s/[\"'[:space:]].*$//")
 fi
+node_efa_installer=$(grep -oE 'EFA installer version: *[^ ]+' "${recorder_sysroot}/opt/amazon/efa_installed_packages" \
+    2>/dev/null | awk '{print $NF}' | head -1)
+stack_fields=""
+stack_field() {   # stack_field <field> <value given> <value read> <regex> <what>
+    local value="$2"
+    if [ -n "$value" ]; then
+        if ! ( LC_ALL=C; [[ "$value" =~ $4 ]] ); then
+            echo "WARN: $1: '$value' is not $5; left out." >&2
+            return 0
+        fi
+    else
+        value="$3"
+        ( LC_ALL=C; [[ "$value" =~ $4 ]] ) || return 0
+    fi
+    stack_fields+="${stack_fields:+$'\n'}    \"$1\": {\"S\": \"${value}\"},"
+}
+stack_field cluster_platform "${CLUSTER_PLATFORM:-}" "$node_platform" '^[A-Za-z0-9._-]{1,32}$' "a platform name"
+stack_field pc_version "${PC_VERSION:-}" "$node_pc_version" "$version_form" "a version"
+stack_field efa_installer_version "${EFA_INSTALLER_VERSION:-}" "$node_efa_installer" "$version_form" "a version"
 
 read_case=$(cat ${benchmark_name}*.out      | grep "Read case time" | awk '{print $5}' | head -1)
 read_data=$(cat ${benchmark_name}*.out      | grep "Read data time" | awk '{print $5}' | head -1)
@@ -82,7 +103,10 @@ for metric in read_case read_data time_iteration solver_speed; do
     fi
 done
 
-kernel_version=$(uname -a)
+# The kernel release (uname -r, on Linux; uname -a also gave the node's host name).
+kernel_version=""
+[ "$(uname -s 2>/dev/null)" != Linux ] || kernel_version=$(uname -r 2>/dev/null)
+( LC_ALL=C; [[ "${kernel_version}" =~ ^[0-9][A-Za-z0-9._+~-]{0,63}$ ]] ) || kernel_version=""
 . /etc/os-release
 
 efa_version=$(fi_info -p efa -t FI_EP_RDM | grep version | awk '{print $2}'| tail -1)
@@ -112,8 +136,7 @@ ${mpi_field}
     "HyperThread": {"S": "NO"},
     "aws_region": {"S": "${region}"},
     "fluent_version": {"S": "${fluentversion}"},
-    "pc_version": {"S": "${pc_version}"},
-    "cluster_platform": {"S": "${cluster_platform}"},
+${stack_fields}
     "libfabric_version": {"S": "${libfabric_version}"},
     "s3": {"S": ""},
     "kernel_version": {"S": "${kernel_version}"},
