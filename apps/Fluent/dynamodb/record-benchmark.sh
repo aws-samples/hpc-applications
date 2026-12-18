@@ -210,6 +210,10 @@ OPTIONS
                               the node.
     --time-per-iteration SEC  Solver wall time per iteration (Fluent .out).
     --num-iterations N        Iterations run (computes total = per-iter x iters).
+                              With --char timed_iterations=N (the iterations the
+                              harness timed: a transient case's time steps run
+                              several iterations each), the total is per-iter x
+                              that count.
     --solver-rating X         Fluent "Solver rating" (classic fluentbench.pl).
     --solver-speed X          Fluent "Solver speed" (classic fluentbench.pl).
     --miups X                 Million Cell Iterations per Wall Second (2026R1
@@ -717,9 +721,24 @@ if [ -z "$TIME_PER_ITERATION" ] && is_number "${MIUPS:-}" && awk "BEGIN{exit !($
     fi
 fi
 
-# Fluent total solve time = per-iteration x iterations, when total not given directly.
-if [ -z "$TIME_TO_SOLUTION" ] && is_number "${TIME_PER_ITERATION:-}" && is_number "${NUM_ITERATIONS:-}"; then
-    TIME_TO_SOLUTION="$(awk "BEGIN{printf \"%.6g\", ${TIME_PER_ITERATION} * ${NUM_ITERATIONS}}")"
+# Fluent total solve time = per-iteration x iterations, when total not given directly. The iterations are the ones
+# the harness timed when the caller gives them (--char timed_iterations=N, the last given): a transient case's time
+# steps run several iterations each, so --num-iterations, the time steps asked for, is not the count the time per
+# iteration was taken over. Without it, --num-iterations as before. A timed count that is not a positive whole number
+# is not used, with a WARN.
+if [ -z "$TIME_TO_SOLUTION" ] && is_number "${TIME_PER_ITERATION:-}"; then
+    _timed_iterations=""
+    for _pair in "${EXTRA_CHARS[@]:-}"; do
+        case "$_pair" in timed_iterations=*) _timed_iterations="${_pair#timed_iterations=}";; esac
+    done
+    if [ -n "$_timed_iterations" ] && ! ( LC_ALL=C; [[ "$_timed_iterations" =~ ^[1-9][0-9]*$ ]] ); then
+        echo "WARN: timed_iterations: '${_timed_iterations}' is not a positive whole number; the time uses --num-iterations." >&2
+        _timed_iterations=""
+    fi
+    _iterations="${_timed_iterations:-${NUM_ITERATIONS:-}}"
+    if is_number "$_iterations"; then
+        TIME_TO_SOLUTION="$(awk "BEGIN{printf \"%.6g\", ${TIME_PER_ITERATION} * ${_iterations}}")"
+    fi
 fi
 
 # --- Normalize source + table ------------------------------------------------
