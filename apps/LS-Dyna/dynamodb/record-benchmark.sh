@@ -100,6 +100,7 @@ ANALYSIS_TYPE="${ANALYSIS_TYPE:-}"
 GLSTAT="${GLSTAT:-}"
 ELEMENT_TYPE="${ELEMENT_TYPE:-}"
 NUM_ELEMENTS_MILLION="${NUM_ELEMENTS_MILLION:-}"
+D3HSP="${D3HSP:-}"
 
 # Directory scanned for the solver output to recover metrics not passed in
 # (defaults to the current dir, which is the run dir when called from a job).
@@ -179,6 +180,12 @@ OPTIONS
                               CONCURRENCY_AT_END): a whole number. Not read on
                               the node.
     --num-elements-million X  Model size in millions of elements.
+    --d3hsp FILE              LS-DYNA's d3hsp (or D3HSP; default: <run
+                              dir>/d3hsp), read for num_elements (its shell,
+                              solid, beam and thick shell elements),
+                              num_elements_million from that count when none is
+                              given, and termination_time_seconds (the deck's
+                              termination time).
     --analysis-type T         explicit | implicit | thermal | ...
     --element-type T          e.g. shell, solid, beam.
     --glstat FILE             LS-DYNA's glstat (or GLSTAT; default: <run
@@ -266,6 +273,7 @@ while [ $# -gt 0 ]; do
         --concurrency-at-start) CONCURRENCY_AT_START="$2"; shift 2;;
         --concurrency-at-end)   CONCURRENCY_AT_END="$2"; shift 2;;
         --num-elements-million) NUM_ELEMENTS_MILLION="$2"; shift 2;;
+        --d3hsp)                D3HSP="$2"; shift 2;;
         --analysis-type)        ANALYSIS_TYPE="$2"; shift 2;;
         --element-type)         ELEMENT_TYPE="$2"; shift 2;;
         --glstat)               GLSTAT="$2"; shift 2;;
@@ -548,6 +556,41 @@ SOURCE="$(printf '%s' "$SOURCE" | tr -cd '[:alnum:]')"
 [ -n "$SOURCE" ] || SOURCE="Community"
 [ -n "$TABLE" ]  || TABLE="External_${SOURCE}_${APP_TABLE_SEGMENT}"
 
+# The model's size and the deck's end time, from d3hsp (--d3hsp or D3HSP, default <run dir>/d3hsp): num_elements,
+# the shell, solid, beam and thick shell elements LS-DYNA counts there (the first "number of ... elements" line of
+# each; none without the shell, solid and beam lines), with num_elements_million from it when no size is given and
+# the caller gives no num_elements; and
+# termination_time_seconds, the first "termination time" line, written as a plain decimal. Nothing is read from a
+# d3hsp that is not there, and one given that cannot be read gives a NOTE. A --char or --metric of any of the three
+# names given by the caller (not empty) wins: the item holds each name once.
+_d3hsp="${D3HSP:-$RUN_DIR/d3hsp}"
+_dyna_elements="" _dyna_termination=""
+if [ -f "$_d3hsp" ] && [ -r "$_d3hsp" ]; then
+    read -r _dyna_elements _dyna_termination <<< "$(LC_ALL=C awk '
+        /^ *number of shell elements[.]+ *[0-9]+ *$/ && sh == "" { sh = $NF }
+        /^ *number of solid elements[.]+ *[0-9]+ *$/ && so == "" { so = $NF }
+        /^ *number of beam elements[.]+ *[0-9]+ *$/ && be == "" { be = $NF }
+        /^ *number of thick shell elements[.]+ *[0-9]+ *$/ && ts == "" { ts = $NF }
+        /^ *termination time[.]+ *[-+]?[0-9.]+([Ee][-+]?[0-9]+)? *$/ && term == "" { term = $NF }
+        END {
+            n = (sh != "" && so != "" && be != "") ? sprintf("%.0f", sh + so + be + ts) : "-"
+            printf "%s %s\n", n, (term != "" ? term : "-")
+        }' "$_d3hsp" 2>/dev/null)"
+elif [ -n "$D3HSP" ]; then
+    echo "NOTE: num_elements and termination_time_seconds not recorded: cannot read '${D3HSP}'." >&2
+fi
+[ "$_dyna_elements" != "-" ] || _dyna_elements=""
+[ "$_dyna_termination" != "-" ] || _dyna_termination=""
+[ -z "$_dyna_termination" ] || _dyna_termination="$(LC_ALL=C awk -v x="$_dyna_termination" 'BEGIN { s = sprintf("%.12f", x + 0); sub(/0+$/, "", s); sub(/[.]$/, "", s); print s }')"
+_dyna_size_given=" "
+for _pair in "${EXTRA_CHARS[@]:-}" "${EXTRA_METRICS[@]:-}"; do case "$_pair" in ?*=?*) _dyna_size_given+="${_pair%%=*} ";; esac; done
+if [ -z "$NUM_ELEMENTS_MILLION" ] && [ -n "$_dyna_elements" ]; then
+    case "$_dyna_size_given" in
+        *" num_elements_million "*|*" num_elements "*) ;;
+        *) NUM_ELEMENTS_MILLION="$(LC_ALL=C awk -v n="$_dyna_elements" 'BEGIN { s = sprintf("%.6f", n / 1000000); sub(/0+$/, "", s); sub(/[.]$/, "", s); print s }')";;
+    esac
+fi
+
 # --- Validate required fields ------------------------------------------------
 errors=0
 require() { if [ -z "${2:-}" ]; then echo "ERROR: missing required field: $1" >&2; errors=1; fi; }
@@ -761,6 +804,9 @@ add_n "num_elements_million" "$NUM_ELEMENTS_MILLION"
 for pair in "${EXTRA_CHARS[@]:-}"; do [ -n "$pair" ] && add_kv add_char "$pair"; done
 # Application-specific setting (LS-DYNA version is an ingested extra attribute)
 add_s "dyna_version"         "$ENGINE_VERSION"
+# The model's element count and the deck's end time, read from d3hsp above (a caller's name wins).
+case "$_dyna_size_given" in *" num_elements "*) ;; *) add_n "num_elements" "$_dyna_elements";; esac
+case "$_dyna_size_given" in *" termination_time_seconds "*) ;; *) add_n "termination_time_seconds" "$_dyna_termination";; esac
 # Provenance (tags this row as an external contribution from <source>)
 add_s "provenance_origin"    "external"
 add_s "provenance_source_id" "$SOURCE"
