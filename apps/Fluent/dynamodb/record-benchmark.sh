@@ -104,6 +104,8 @@ BENCHMARK_CASE="${BENCHMARK_CASE:-}"
 FABRIC="${FABRIC:-}"
 EFA_BYTES_SENT="${EFA_BYTES_SENT:-}"
 RECORD_ID="${RECORD_ID:-}"
+CONCURRENCY_AT_START="${CONCURRENCY_AT_START:-}"
+CONCURRENCY_AT_END="${CONCURRENCY_AT_END:-}"
 ENGINE_VERSION="${FLUENT_VERSION:-}"
 
 # Fluent performance metrics (env-overridable so a launch script can export them).
@@ -198,6 +200,14 @@ OPTIONS
   Result + dataset description (recommended):
     --case NAME               Benchmark case / dataset id (e.g. f1_racecar_140m).
     --time-to-solution SEC    Total solver wall-clock seconds (the model target).
+    --concurrency-at-start N  Jobs running on the cluster when the timed phase
+                              started, this one included (or
+                              CONCURRENCY_AT_START; e.g. squeue -h -t
+                              RUNNING,COMPLETING | wc -l at the solver's start):
+                              a whole number. Not read on the node.
+    --concurrency-at-end N    The same when the timed phase ended (or
+                              CONCURRENCY_AT_END): a whole number. Not read on
+                              the node.
     --time-per-iteration SEC  Solver wall time per iteration (Fluent .out).
     --num-iterations N        Iterations run (computes total = per-iter x iters).
     --solver-rating X         Fluent "Solver rating" (classic fluentbench.pl).
@@ -301,6 +311,8 @@ while [ $# -gt 0 ]; do
         --efa-bytes-sent)     EFA_BYTES_SENT="$2"; shift 2;;
         --case)               BENCHMARK_CASE="$2"; shift 2;;
         --time-to-solution)   TIME_TO_SOLUTION="$2"; shift 2;;
+        --concurrency-at-start) CONCURRENCY_AT_START="$2"; shift 2;;
+        --concurrency-at-end) CONCURRENCY_AT_END="$2"; shift 2;;
         --time-per-iteration) TIME_PER_ITERATION="$2"; shift 2;;
         --num-iterations)     NUM_ITERATIONS="$2"; shift 2;;
         --solver-rating)      SOLVER_RATING="$2"; shift 2;;
@@ -872,6 +884,23 @@ case "$_fabric_given" in *" fabric "*) ;; *) add_s "fabric" "$FABRIC";; esac
 case "$_fabric_given" in *" efa_bytes_sent "*) ;; *) add_n "efa_bytes_sent" "$EFA_BYTES_SENT";; esac
 # Performance metrics
 add_n "time_to_solution_seconds" "$TIME_TO_SOLUTION"
+# The jobs running on the cluster when the timed phase started and ended, this one included (every user's, as
+# squeue -h -t RUNNING,COMPLETING counts them): --concurrency-at-start and --concurrency-at-end (or
+# CONCURRENCY_AT_START and CONCURRENCY_AT_END) as given; nothing is read on the node. Only a whole number counts: a
+# value of another form is left out, with a WARN. A --char or --metric of either name given by the caller (not empty)
+# wins: the item holds each name once.
+if [ -n "$CONCURRENCY_AT_START" ] && ! ( LC_ALL=C; [[ "$CONCURRENCY_AT_START" =~ ^[0-9]+$ ]] ); then
+    echo "WARN: concurrency_at_start: '${CONCURRENCY_AT_START}' is not a whole number of jobs; left out." >&2
+    CONCURRENCY_AT_START=""
+fi
+if [ -n "$CONCURRENCY_AT_END" ] && ! ( LC_ALL=C; [[ "$CONCURRENCY_AT_END" =~ ^[0-9]+$ ]] ); then
+    echo "WARN: concurrency_at_end: '${CONCURRENCY_AT_END}' is not a whole number of jobs; left out." >&2
+    CONCURRENCY_AT_END=""
+fi
+_concurrency_given=" "
+for _pair in "${EXTRA_CHARS[@]:-}" "${EXTRA_METRICS[@]:-}"; do case "$_pair" in ?*=?*) _concurrency_given+="${_pair%%=*} ";; esac; done
+case "$_concurrency_given" in *" concurrency_at_start "*) ;; *) add_n "concurrency_at_start" "$CONCURRENCY_AT_START";; esac
+case "$_concurrency_given" in *" concurrency_at_end "*) ;; *) add_n "concurrency_at_end" "$CONCURRENCY_AT_END";; esac
 add_n "time_per_iteration_seconds" "$TIME_PER_ITERATION"
 add_n "solver_rating"        "$SOLVER_RATING"
 add_n "solver_speed"         "$SOLVER_SPEED"
