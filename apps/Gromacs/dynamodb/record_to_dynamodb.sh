@@ -96,6 +96,25 @@ if [ "${_uptimes_ok}" -eq 1 ] && [ "${#_uptimes[@]}" -gt 0 ]; then
 fi
 
 DYNAMODB_TABLE="${DYNAMODB_TABLE:-Gromacs_Benchmarks}"
+# The transparent huge pages setting during the run, as the recorders record it: THP_ENABLED (optional: always,
+# madvise or never) as given, else the bracketed word of /sys/kernel/mm/transparent_hugepage/enabled on this node, the
+# job's own (under RECORDER_SYSROOT, empty but for tests). A given value of another form is left out with a WARN, and
+# the node is then not read for it; a file of another form gives nothing.
+THP_FIELD=""
+_thp="${THP_ENABLED:-}"
+if [ -n "${_thp}" ]; then
+    case "${_thp}" in
+        always|madvise|never) ;;
+        *) echo "WARN: thp_enabled: '${_thp}' is not always, madvise or never; left out." >&2; _thp="" ;;
+    esac
+else
+    _thp="$(LC_ALL=C sed -n 's/^[^[]*\[\([^]]*\)\].*$/\1/p' \
+        "${RECORDER_SYSROOT:-}/sys/kernel/mm/transparent_hugepage/enabled" 2>/dev/null | head -1 || true)"
+    case "${_thp}" in always|madvise|never) ;; *) _thp="" ;; esac
+fi
+if [ -n "${_thp}" ]; then
+    printf -v THP_FIELD '    %-21s {"S": "%s"},' '"thp_enabled":' "${_thp}"
+fi
 DYNAMODB_REGION="${DYNAMODB_REGION:-us-east-1}"
 
 # The run's Region: RUN_REGION when set, else REGION (the launcher reads it from the instance metadata). It is
@@ -308,6 +327,7 @@ ${MPI_VERSION_FIELD}
     "libfabric_version":  {"S": "${LIBFABRIC_VERSION}"},
     "efa_version":        {"S": "${EFA_VERSION}"},
     "kernel":             {"S": "${KERNEL_VERSION}"},
+${THP_FIELD}
     "os":                 {"S": "${OS_PRETTY}"},
 ${STACK_FIELDS}
     "region":             {"S": "${REGION}"},

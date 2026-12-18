@@ -44,6 +44,7 @@ Tracking benchmark results in DynamoDB makes it easy to:
 | `libfabric_version` | S | `fi_info --version` output |
 | `efa_version` | S | EFA libfabric provider version |
 | `kernel` | S | `uname -r` |
+| `thp_enabled` | S | Transparent huge pages during the run: `always`, `madvise` or `never` (`THP_ENABLED`, or the node's `/sys/kernel/mm/transparent_hugepage/enabled`); left out when neither gives one |
 | `os` | S | `/etc/os-release` PRETTY_NAME |
 | `cluster_platform` | S | `ParallelCluster` or `PCS` (`CLUSTER_PLATFORM`, or read on the node); left out when neither is found |
 | `pc_version` | S | ParallelCluster's version, or the AWS PCS agent's; left out when neither is found |

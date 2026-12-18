@@ -193,6 +193,23 @@ kernel_version=""
 [ "$(uname -s 2>/dev/null)" != Linux ] || kernel_version=$(uname -r 2>/dev/null)
 ( LC_ALL=C; [[ "${kernel_version}" =~ ^[0-9][A-Za-z0-9._+~-]{0,63}$ ]] ) || kernel_version=""
 . /etc/os-release
+# The transparent huge pages setting during the run, as the recorders record it: THP_ENABLED (optional: always,
+# madvise or never) as given, else the bracketed word of /sys/kernel/mm/transparent_hugepage/enabled on this node, the
+# job's own (under RECORDER_SYSROOT, empty but for tests). A given value of another form is left out with a WARN, and
+# the node is then not read for it; a file of another form gives nothing.
+thp_field=""
+thp_setting="${THP_ENABLED:-}"
+if [ -n "${thp_setting}" ]; then
+    case "${thp_setting}" in
+        always|madvise|never) ;;
+        *) echo "WARN: thp_enabled: '${thp_setting}' is not always, madvise or never; left out." >&2; thp_setting="" ;;
+    esac
+else
+    thp_setting=$(LC_ALL=C sed -n 's/^[^[]*\[\([^]]*\)\].*$/\1/p' \
+        "${RECORDER_SYSROOT:-}/sys/kernel/mm/transparent_hugepage/enabled" 2>/dev/null | head -1)
+    case "${thp_setting}" in always|madvise|never) ;; *) thp_setting="" ;; esac
+fi
+[ -z "${thp_setting}" ] || thp_field="    \"thp_enabled\": {\"S\": \"${thp_setting}\"},"
 
 efa_version=$(fi_info -p efa -t FI_EP_RDM | grep version | awk '{print $2}'| tail -1)
 
@@ -273,6 +290,7 @@ ${stack_fields}
     "libfabric_version": {"S": "${libfabric_version}"},
     "s3": {"S": ""},
     "kernel_version": {"S": "${kernel_version}"},
+${thp_field}
     "os_version": {"S": "${PRETTY_NAME}"},
     "efa_version": {"S": "${efa_version}"}
 }
