@@ -29,6 +29,8 @@ Tracking benchmark results in DynamoDB makes it easy to:
 | `timestamp` | S | ISO 8601 UTC timestamp |
 | `model` | S | `benchMEM` / `benchPEP-h` / `STMV` / `RNAse` |
 | `nodes` | N | Node count |
+| `node_uptimes_seconds` | L | Each node's uptime in seconds when the timed phase started, in the launcher's node order (`NODE_UPTIMES_SECONDS`, one value per node); left out when not given |
+| `min_node_uptime_seconds` | N | The smallest of those uptimes |
 | `ranks_total` | N | Total MPI ranks |
 | `ranks_per_node` | N | MPI ranks per node |
 | `threads_per_rank` | N | OpenMP threads per rank |

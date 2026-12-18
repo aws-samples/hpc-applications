@@ -80,6 +80,40 @@ KERNEL_VERSION=$(uname -r)
 # shellcheck source=/dev/null
 . /etc/os-release
 OS_PRETTY="${PRETTY_NAME}"
+# Each node's uptime when the timed phase started, as the recorders record it: NODE_UPTIMES_SECONDS (optional), one
+# non-negative number of seconds per node, in the launcher's node order, separated by commas, spaces or newlines (e.g.
+# 412.5,388.02 on two nodes); nothing is read on the node. Recorded as node_uptimes_seconds, with the smallest as
+# min_node_uptime_seconds. A value of another form, or not one value per node (SLURM_JOB_NUM_NODES), leaves both out,
+# with a WARN.
+UPTIME_FIELDS=""
+_uptimes=() _uptime_words=() _uptimes_ok=1
+_uptime_input="${NODE_UPTIMES_SECONDS:-}"
+read -r -d '' -a _uptime_words <<< "${_uptime_input//,/ }" || true
+for _uptime in "${_uptime_words[@]:-}"; do
+    [ -n "${_uptime}" ] || continue
+    if ( LC_ALL=C; [[ "${_uptime}" =~ ^[0-9]+([.][0-9]+)?$ ]] ); then
+        _uptimes+=("${_uptime}")
+    else
+        echo "WARN: node_uptimes_seconds: '${_uptime}' is not a number of seconds; left out, with" \
+             "min_node_uptime_seconds." >&2
+        _uptimes_ok=0
+        break
+    fi
+done
+if [ "${_uptimes_ok}" -eq 1 ] && [ "${#_uptimes[@]}" -gt 0 ] \
+        && ! { ( LC_ALL=C; [[ "${SLURM_JOB_NUM_NODES:-}" =~ ^[0-9]+$ ]] ) \
+               && [ "${#_uptimes[@]}" -eq "$((10#${SLURM_JOB_NUM_NODES}))" ]; }; then
+    echo "WARN: node_uptimes_seconds: ${#_uptimes[@]} values for ${SLURM_JOB_NUM_NODES:-} nodes, not one per node;" \
+         "left out, with min_node_uptime_seconds." >&2
+    _uptimes_ok=0
+fi
+if [ "${_uptimes_ok}" -eq 1 ] && [ "${#_uptimes[@]}" -gt 0 ]; then
+    _uptimes_json=""
+    for _uptime in "${_uptimes[@]}"; do _uptimes_json+="${_uptimes_json:+, }{\"N\": \"${_uptime}\"}"; done
+    _uptime_min="$(printf '%s\n' "${_uptimes[@]}" | awk 'NR == 1 || $1 + 0 < m + 0 { m = $1 } END { print m }')"
+    printf -v UPTIME_FIELDS '    %-21s {"L": [%s]},\n    %-21s {"N": "%s"},' '"node_uptimes_seconds":' \
+        "${_uptimes_json}" '"min_node_uptime_seconds":' "${_uptime_min}"
+fi
 
 # The software stack: CLUSTER_PLATFORM, PC_VERSION and EFA_INSTALLER_VERSION as the job gives them, each else read on
 # this node, the job's own, under RECORDER_SYSROOT (empty but for tests): /opt/parallelcluster/.bootstrapped
@@ -238,6 +272,7 @@ cat > "${DYNAMO_FILE}" <<DYNEOF
     "model":              {"S": "${MODEL}"},
     "scale":              {"N": "${SCALE}"},
     "nodes":              {"N": "${SLURM_JOB_NUM_NODES}"},
+${UPTIME_FIELDS}
     "ranks_total":        {"N": "${NRANK_TOTAL}"},
     "ranks_per_node":     {"N": "${NRANK_PER_NODE}"},
     "threads_per_rank":   {"N": "${THREADS_PER_RANK}"},

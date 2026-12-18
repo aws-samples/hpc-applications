@@ -209,6 +209,40 @@ if [ -n "${PINNING:-}" ]; then
     fi
 fi
 cores_x_node=$(((SLURM_NPROCS / SLURM_JOB_NUM_NODES ) + ( SLURM_NPROCS % SLURM_JOB_NUM_NODES > 0 )))
+# Each node's uptime when the timed phase started, as the recorders record it: NODE_UPTIMES_SECONDS (optional), one
+# non-negative number of seconds per node, in the launcher's node order, separated by commas, spaces or newlines (e.g.
+# 412.5,388.02 on two nodes); nothing is read on the node. Recorded as node_uptimes_seconds, with the smallest as
+# min_node_uptime_seconds. A value of another form, or not one value per node (SLURM_JOB_NUM_NODES), leaves both out,
+# with a WARN.
+uptime_fields=""
+uptime_values=() uptime_words=() uptime_ok=1
+uptime_input="${NODE_UPTIMES_SECONDS:-}"
+read -r -d '' -a uptime_words <<< "${uptime_input//,/ }" || true
+for uptime_word in "${uptime_words[@]:-}"; do
+    [ -n "${uptime_word}" ] || continue
+    if ( LC_ALL=C; [[ "${uptime_word}" =~ ^[0-9]+([.][0-9]+)?$ ]] ); then
+        uptime_values+=("${uptime_word}")
+    else
+        echo "WARN: node_uptimes_seconds: '${uptime_word}' is not a number of seconds; left out, with" \
+             "min_node_uptime_seconds." >&2
+        uptime_ok=0
+        break
+    fi
+done
+if [ "${uptime_ok}" -eq 1 ] && [ "${#uptime_values[@]}" -gt 0 ] \
+        && ! { ( LC_ALL=C; [[ "${SLURM_JOB_NUM_NODES:-}" =~ ^[0-9]+$ ]] ) \
+               && [ "${#uptime_values[@]}" -eq "$((10#${SLURM_JOB_NUM_NODES}))" ]; }; then
+    echo "WARN: node_uptimes_seconds: ${#uptime_values[@]} values for ${SLURM_JOB_NUM_NODES:-} nodes, not one per" \
+         "node; left out, with min_node_uptime_seconds." >&2
+    uptime_ok=0
+fi
+if [ "${uptime_ok}" -eq 1 ] && [ "${#uptime_values[@]}" -gt 0 ]; then
+    uptime_json=""
+    for uptime_word in "${uptime_values[@]}"; do uptime_json+="${uptime_json:+, }{\"N\": \"${uptime_word}\"}"; done
+    uptime_min=$(printf '%s\n' "${uptime_values[@]}" | awk 'NR == 1 || $1 + 0 < m + 0 { m = $1 } END { print m }')
+    uptime_fields="    \"node_uptimes_seconds\": {\"L\": [${uptime_json}]},
+    \"min_node_uptime_seconds\": {\"N\": \"${uptime_min}\"},"
+fi
 
 
 dynamo_file="${benchmark_name}.json"
@@ -228,6 +262,7 @@ ${mpi_field}
     "vectorization": {"S": "-platform=intel"},
     "num_cores": {"N": "${SLURM_NPROCS}"},
     "num_nodes": {"N": "${SLURM_JOB_NUM_NODES}"},
+${uptime_fields}
     "cores_x_node": {"N": "${cores_x_node}"},
 ${pinning_field}
     "HyperThread": {"S": "NO"},
