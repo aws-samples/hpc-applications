@@ -260,8 +260,18 @@ list can be composed).
      name and in the issue's title), and no licence server, licence key or
      customer name. If you attach or paste something you should not have,
      editing the issue does not remove it: GitHub keeps the earlier text in the
-     issue's edit history, which anyone can open. Ask the maintainers in a
-     comment to remove it, without repeating what it was.
+     issue's edit history, which anyone can open. Edit it out, then delete it
+     from that history: choose **edited** at the top of the issue's text,
+     select each edit that shows it, then **Options** and **Delete revision
+     from history** (an issue's author can). If it was in the issue's first
+     text, or a revision cannot be deleted, ask the maintainers in a comment to
+     have it removed, without repeating what it was. A file you attached is
+     stored apart from the issue, at its own link, where anyone who has the
+     link can open it without signing in. Editing it out, deleting a revision
+     or deleting the issue does not necessarily delete the file. So also ask
+     GitHub Support, through its [support portal](https://support.github.com),
+     to delete the attachment, or ask the maintainers in a comment to have it
+     removed, without repeating what it was.
 
 Either way nothing fails and you keep the JSON.
 
