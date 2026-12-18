@@ -94,6 +94,7 @@ DISCIPLINE="Structural"   # OpenRadioss is an explicit structural/crash solver
 NUM_ELEMENTS_MILLION="${NUM_ELEMENTS_MILLION:-}"
 ANALYSIS_TYPE="${ANALYSIS_TYPE:-}"
 ELEMENT_TYPE="${ELEMENT_TYPE:-}"
+SIM_TIME="${SIM_TIME:-}"
 
 # Directory scanned for the engine log to recover metrics not passed in
 # (defaults to the current dir, which is the run dir when called from a job).
@@ -173,6 +174,13 @@ OPTIONS
     --num-elements-million X  Model size in millions of finite elements.
     --analysis-type T         e.g. explicit, crash.
     --element-type T          e.g. shell, solid.
+    --sim-time T              The simulated time the run was set to (or
+                              SIM_TIME: the launchers' override of the deck's
+                              end time), recorded as sim_time, as given. The
+                              recorder also reads final_time_seconds (the
+                              listing's FINAL TIME) and cycles (TOTAL NUMBER OF
+                              CYCLES) from the engine's output in the run
+                              directory.
     --discipline D            Defaults to Structural.
     --metric NAME=VALUE       Any extra numeric performance metric (repeatable).
     --char NAME=VALUE         Any extra dataset characteristic (repeatable).
@@ -259,6 +267,7 @@ while [ $# -gt 0 ]; do
         --num-elements-million) NUM_ELEMENTS_MILLION="$2"; shift 2;;
         --analysis-type)        ANALYSIS_TYPE="$2"; shift 2;;
         --element-type)         ELEMENT_TYPE="$2"; shift 2;;
+        --sim-time)             SIM_TIME="$2"; shift 2;;
         --discipline)           DISCIPLINE="$2"; shift 2;;
         --metric)               EXTRA_METRICS+=("$2"); shift 2;;
         --char)                 EXTRA_CHARS+=("$2"); shift 2;;
@@ -724,6 +733,31 @@ for _pair in "${EXTRA_CHARS[@]:-}" "${EXTRA_METRICS[@]:-}"; do case "$_pair" in 
 case "$_or_engine_given" in *" engine_seconds "*) ;; *) add_n "engine_seconds" "$_or_engine";; esac
 add_n "num_elements_million" "$NUM_ELEMENTS_MILLION"
 add_s "analysis_type"        "$ANALYSIS_TYPE"
+# The run's length: sim_time as given (--sim-time or SIM_TIME: the launchers' override of the deck's end time), the
+# end time the engine was set to run to (final_time_seconds: the first "FINAL TIME . . . <t>" line of the first
+# *0001*.out listing in RUN_DIR that has one, as a plain decimal) and the cycles it ran (cycles: the last
+# "TOTAL NUMBER OF CYCLES : <n>" line of the first listing that has one, else of engine.log). A --char or --metric of
+# any of the three names given by the caller (not empty) wins: the item holds each name once.
+_or_final="" _or_cycles=""
+for _c in "$RUN_DIR"/*0001*.out; do
+    [ -f "$_c" ] && [ -r "$_c" ] || continue
+    [ -n "$_or_final" ] || _or_final="$(LC_ALL=C awk '{ sub(/\r$/, "") }
+        /^[[:space:]]*FINAL TIME[[:space:].]*[-+]?[0-9]+([.][0-9]*)?([Ee][-+]?[0-9]+)?[[:space:]]*$/ { print $NF; exit }' "$_c" 2>/dev/null)"
+    [ -n "$_or_cycles" ] || _or_cycles="$(LC_ALL=C awk '{ sub(/\r$/, "") }
+        /^[[:space:]]*TOTAL NUMBER OF CYCLES[[:space:]]*:[[:space:]]*[0-9]+[[:space:]]*$/ { n = $NF }
+        END { if (n != "") print n }' "$_c" 2>/dev/null)"
+done
+if [ -z "$_or_cycles" ] && [ -f "$RUN_DIR/engine.log" ] && [ -r "$RUN_DIR/engine.log" ]; then
+    _or_cycles="$(LC_ALL=C awk '{ sub(/\r$/, "") }
+        /^[[:space:]]*TOTAL NUMBER OF CYCLES[[:space:]]*:[[:space:]]*[0-9]+[[:space:]]*$/ { n = $NF }
+        END { if (n != "") print n }' "$RUN_DIR/engine.log" 2>/dev/null)"
+fi
+[ -z "$_or_final" ] || _or_final="$(LC_ALL=C awk -v x="$_or_final" 'BEGIN { s = sprintf("%.12f", x + 0); sub(/0+$/, "", s); sub(/[.]$/, "", s); print s }')"
+_or_length_given=" "
+for _pair in "${EXTRA_CHARS[@]:-}" "${EXTRA_METRICS[@]:-}"; do case "$_pair" in ?*=?*) _or_length_given+="${_pair%%=*} ";; esac; done
+case "$_or_length_given" in *" sim_time "*) ;; *) add_s "sim_time" "$SIM_TIME";; esac
+case "$_or_length_given" in *" final_time_seconds "*) ;; *) add_n "final_time_seconds" "$_or_final";; esac
+case "$_or_length_given" in *" cycles "*) ;; *) add_n "cycles" "$_or_cycles";; esac
 add_s "element_type"         "$ELEMENT_TYPE"
 for pair in "${EXTRA_CHARS[@]:-}"; do [ -n "$pair" ] && add_kv add_char "$pair"; done
 add_s "openradioss_version"  "$ENGINE_VERSION"
