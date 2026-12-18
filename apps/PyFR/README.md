@@ -71,7 +71,7 @@ sbatch -p hpc8a x86/build_pyfr_x86.sbatch
 # GPU: strong scaling at 128^3 and weak scaling at 96^3 per GPU, on 1, 2, 4 and 8 GPUs of one node (the default CASES)
 sbatch -p p5 GPU/pyfr-benchmark.sbatch
 sbatch -p g7e GPU/pyfr-benchmark.sbatch
-# one large case on all 8 GPUs, one pass
+# one large case on all 8 GPUs, one run
 CASES="256:8" PASSES=run1 sbatch -p p5 GPU/pyfr-benchmark.sbatch
 
 # CPU: 128^3 on 1, 2 and 4 nodes, and one 96x96x192 box per node (weak scaling)
@@ -132,7 +132,7 @@ All results below are from December 2026 runs on AWS Parallel Computing Service 
 - **GPU nodes:** one `p5.48xlarge` node per job in Asia Pacific (Sydney), one `p6-b200.48xlarge` node per job in Asia Pacific (Mumbai) and one `g7e.48xlarge` node per job in US East (Ohio), on Spot; Ubuntu 24.04 Deep Learning AMI, NVIDIA driver 595.91, NVRTC 13.5, Open MPI 5.0.9 and libfabric 2.6 (EFA installer 1.50), on one node as across nodes.
 - **CPU nodes:** 1, 2 or 4 `hpc7a.96xlarge` or `hpc8a.96xlarge` nodes per job in Europe (Stockholm), On-Demand; Ubuntu 26.04, GCC 15.2, Open MPI 5.0.11 and libfabric 2.7 (EFA installer 1.52), libxsmm `5424ec5e`.
 
-Each setting below ran once, then 3 more times in one job on a different instance; the results are the mean of those 3 repeat runs. Every value below is a throughput (DoF x RHS evaluations / wall time, as `tgv/pyfr_rate.py` computes it) relative to the baseline the table names = 1.00: the mean of the 3 repeat runs over the baseline's mean, with [min, max] the slowest and the fastest repeat over the same baseline mean, and the run count. NVIDIA GPU instances are compared only with NVIDIA GPU instances. AMD CPU instances are compared only with AMD CPU instances. Each chart shows one vendor. `Doc/img/PyFR/generate_charts.py` computes every table from the runs' relative throughputs and stops if a table here differs.
+Each setting below ran once, then 3 more times in one job on a different instance from the first run; the results are the mean of those 3 repeat runs. Every value below is a throughput (DoF x RHS evaluations / wall time, as `tgv/pyfr_rate.py` computes it) relative to the baseline the table names = 1.00: the mean of the 3 repeat runs over the baseline's mean, with [min, max] the slowest and the fastest repeat over the same baseline mean, and the run count. NVIDIA GPU instances are compared only with NVIDIA GPU instances. AMD CPU instances are compared only with AMD CPU instances. Each chart shows one vendor. `Doc/img/PyFR/generate_charts.py` computes every table from the runs' relative throughputs and stops if a table here differs.
 
 ![NVIDIA GPU instances against p5.48xlarge](../../Doc/img/PyFR/pyfr-instance-gpu.png)
 
@@ -275,7 +275,7 @@ These runs used job scripts of their own, not `GPU/pyfr-benchmark.sbatch`, which
 - **EFA cards per GPU.** From the PCIe tree of each node, counting only devices of the `efa` driver: 4 cards of its own per GPU on p5, 2 cards per pair of GPUs on p6-b200 (which also shows 2 InfiniBand devices that are not EFA), 1 card per pair of GPUs on g7e. "Pinned" means each rank uses only its GPU's cards.
 - **OFI pinned** (the Deep Learning AMI's Open MPI 5.0.9 and libfabric 2.6, EFA installer 1.50): `--mca pml cm --mca mtl ofi --mca mtl_ofi_provider_include efa --mca btl ^tcp`, `FI_PROVIDER=efa`, `FI_EFA_USE_DEVICE_RDMA=1`, `FI_HMEM_CUDA_USE_GDRCOPY=1` and `FI_EFA_IFACE` = the GPU's cards, comma-separated.
 - **Which cards carried data.** Per-card EFA byte counters, read before and after each run, show pinned OFI putting each rank's halo traffic on one card.
-- **Runs.** Every arm and case ran once and then 3 more times, in one allocation per node count; the results are the mean of the 3 repeat runs (the single-node repeats ran on a different instance from the first run). Every run ended with return code 0.
+- **Runs.** Every arm (MPI transport setting) and case ran once and then 3 more times, in one allocation per node count; the results are the mean of the 3 repeat runs (the single-node repeats ran on a different instance from the first run). Every run ended with return code 0.
 - **Check.** One run per arm with fixed kernels (`gimmik-nkerns = cublas-nkerns = 1`) at 128^3, and on p5 and p6-b200 also on the weak box, compared with the OFI host-staged run: step counts, every integrate-plugin row and every value of the written region. The host-staged reference was run twice. On 2 p5 nodes, every arm was also bitwise equal to the reference at 128^3 out to t = 1.0.
 
 Each region's runs, with the placement and the network topology (`describe-instance-topology`) the runs recorded for every node:
@@ -345,7 +345,7 @@ That wrapper was a diagnostic, was not timed, and is not part of the method. It 
 ### Notes
 
 - **Mesh identity.** Every run's mesh has the `mesh-uuid` the scripts list. On the p5 hosts, `pyfr import` of the same `.msh` file gave a different `mesh-uuid` for the 32^3 test mesh than on the other hosts; the p5 meshes were therefore imported and partitioned on a CPU node of the same cluster with `MESH_ONLY=1`, and the GPU job read them from there. The p6-b200 jobs made their meshes on their own hosts, and every `mesh-uuid` matched. The `.msh` sha256 values are the same on every host.
-- **hpc8a on one node.** With 1 rank x 192 threads, one hpc8a node (8 NUMA domains) varied from run to run: on the 96 x 96 x 192 box the slowest of the 3 repeats ran at 0.65 of the fastest, and at 128^3 the initial pass ran at 0.81 of the repeats' mean. That is why the weak-scaling efficiencies of the 96 x 2 multi-node runs are above 1. The layout was chosen on hpc7a (2 NUMA domains), where it is the fastest on one node and steady; on hpc8a, try 96 x 2 (`RANKS_PER_NODE=96`) on one node as well; it was not measured here.
+- **hpc8a on one node.** With 1 rank x 192 threads, one hpc8a node (8 NUMA domains) varied from run to run: on the 96 x 96 x 192 box the slowest of the 3 repeats ran at 0.65 of the fastest, and at 128^3 the first run ran at 0.81 of the repeats' mean. That is why the weak-scaling efficiencies of the 96 x 2 multi-node runs are above 1. The layout was chosen on hpc7a (2 NUMA domains), where it is the fastest on one node and steady; on hpc8a, try 96 x 2 (`RANKS_PER_NODE=96`) on one node as well; it was not measured here.
 - **Plugins are on.** The rate includes the cost of the case's integrate plugin (every 500 steps) and dtstats plugin, as in a production run of the case.
 - **Region.** The CPU runs used Europe (Stockholm). Price/performance still uses the Ohio list prices.
 
