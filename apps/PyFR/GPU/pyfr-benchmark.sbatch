@@ -31,7 +31,7 @@
 #   CASES       list of <mesh>:<GPUs>, mesh = NX[xNYxNZ] (default: strong 128^3 on 1/2/4/8 GPUs and weak 96^3 per GPU
 #               on 1/2/4/8 GPUs: "128:1 128:2 128:4 128:8 96x96x96:1 96x96x192:2 96x96x384:4 96x96x768:8")
 #   PASSES      run labels; every case runs once per label, all cases of a label before the next label, and a case
-#               that fails its first label is skipped after it (default: "i0 r1 r2 r3")
+#               that fails its first label is skipped after it (default: "run1 run2 run3 run4")
 #   MPI_TYPE    cuda-aware | standard (default: from the instance family as above)
 #   BASE_DIR    root of the build, meshes and results (default: /fsx/pyfr)
 #   PYFR_ENV    env script (default: $BASE_DIR/<family>-cuda/3.1/pyfr-3.1-cuda-env.sh from build_pyfr_gpu.sbatch)
@@ -45,7 +45,7 @@
 # Usage:
 #   sbatch -p p5 GPU/pyfr-benchmark.sbatch
 #   CASES="256:8" sbatch -p p5 GPU/pyfr-benchmark.sbatch
-#   CASES="128:8" PASSES=i0 sbatch -p g7e GPU/pyfr-benchmark.sbatch
+#   CASES="128:8" PASSES=run1 sbatch -p g7e GPU/pyfr-benchmark.sbatch
 
 #SBATCH --job-name=pyfr-gpu
 #SBATCH --nodes=1
@@ -68,7 +68,7 @@ PYFR_ENV=${PYFR_ENV:-$BASE_DIR/$FAMILY-cuda/3.1/pyfr-3.1-cuda-env.sh}
 MESH_DIR=${MESH_DIR:-$BASE_DIR/meshes}
 RESULTS_DIR=${RESULTS_DIR:-$BASE_DIR/results/gpu-${SLURM_JOB_ID:-$$}}
 CASES=${CASES:-"128:1 128:2 128:4 128:8 96x96x96:1 96x96x192:2 96x96x384:4 96x96x768:8"}
-PASSES=${PASSES:-"i0 r1 r2 r3"}
+PASSES=${PASSES:-"run1 run2 run3 run4"}
 RUN_TIMEOUT=${RUN_TIMEOUT:-3600}
 INTERVAL_STEPS=${INTERVAL_STEPS:-400}
 WRITER_REGION=${WRITER_REGION:-"box((0, 0, 0), (0.2, 0.2, 0.2))"}

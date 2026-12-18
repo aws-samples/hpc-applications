@@ -4,7 +4,7 @@
 Run:  python3 generate_charts.py           (needs matplotlib; checks the README's tables, then writes the PNGs here)
       python3 generate_charts.py --tables  (prints the README's result tables as this script computes them)
 
-GPU_VALUES and CPU_VALUES hold the input: per platform and case, the throughput of the 3 repeat runs (r1-r3),
+GPU_VALUES and CPU_VALUES hold the input: per platform and case, the throughput of the 3 repeat runs,
 each a plain `pyfr run` timed between two of its outputs (apps/PyFR/tgv/pyfr_rate.py), stored relative to one
 fixed reference run per vendor that is not published. The README and the charts give only values relative to a
 named baseline of the same vendor (= 1.00), computed here: the mean of the repeats over the mean of the
@@ -26,7 +26,7 @@ STYLE = {
     'hpc8a': ('hpc8a.96xlarge', '#232F3E', 'o'),
     'hpc7a': ('hpc7a.96xlarge', '#FF9900', 's'),
 }
-# GPU_VALUES[platform][(mesh, GPUs)] = [throughput of each repeat r1-r3], relative to a fixed NVIDIA reference
+# GPU_VALUES[platform][(mesh, GPUs)] = [throughput of each of the 3 repeat runs], relative to a fixed NVIDIA reference
 # run that is not published; every ratio below is a quotient of two entries, so the reference cancels
 GPU_VALUES = {
     'p5': {
@@ -63,7 +63,7 @@ GPU_VALUES = {
         ('96x96x768', 8): [4.203449, 4.208897, 4.188981],
     },
 }
-# CPU_VALUES[platform][(mesh, nodes)] = [throughput of each repeat r1-r3], relative to a fixed AMD reference run
+# CPU_VALUES[platform][(mesh, nodes)] = [throughput of each of the 3 repeat runs], relative to a fixed AMD reference run
 # that is not published. The two references are different runs: never divide a GPU entry by a CPU entry
 CPU_VALUES = {
     'hpc7a': {
@@ -87,9 +87,9 @@ VALUES = {**GPU_VALUES, **CPU_VALUES}
 # On-Demand list price in US East (Ohio), AWS Price List, read 2026-12-15 (p6-b200 2026-12-16), per instance-hour
 # relative to the vendor's baseline type (p5.48xlarge, hpc7a.96xlarge) = 1.0
 PRICES = {'p5': 1.0, 'p6-b200': 2.07, 'g7e': 0.602186, 'hpc7a': 1.0, 'hpc8a': 1.1}
-# Multi-node GPU runs: MULTI[platform][(mesh, nodes, arm)] = [throughput of r1-r3], 8 ranks per node, one per GPU,
-# relative to the same NVIDIA reference as GPU_VALUES. The 1-node baseline of each platform is its single-node run
-# on 8 GPUs in GPU_VALUES.
+# Multi-node GPU runs: MULTI[platform][(mesh, nodes, arm)] = [throughput of the 3 repeat runs], 8 ranks per node,
+# one per GPU, relative to the same NVIDIA reference as GPU_VALUES. The 1-node baseline of each platform is its
+# single-node run on 8 GPUs in GPU_VALUES.
 MULTI = {
     'p5': {
         ('128x128x128', 2, 'ofi-ca'): [13.366452, 13.390002, 13.341552],
@@ -424,7 +424,7 @@ def instance(fname, vendor):
         bars(ax, groups, GPUS, 'p5')
         ax.set_ylabel('Throughput relative to p5.48xlarge (8x H100) = 1.00')
         title = 'NVIDIA GPU instances against p5.48xlarge at the same mesh'
-        extra = ['g7e did not run 256^3.']
+        extra = ['g7e was not measured at 256^3.']
     else:
         groups = [(f'{mesh_name(m)}\n{n} node' + ('s' if n > 1 else ''), {p: (m, n) for p in ('hpc7a', 'hpc8a')})
                   for m, n in [(STRONG, n) for n in (1, 2, 4)] + [(WEAK_CPU[n], n) for n in (1, 2, 4)]]
@@ -484,7 +484,7 @@ def multinode(fname):
                  fontweight='bold')
     notes(fig, ['Top: 128^3 at every node count (strong scaling). Bottom: 96 x 96 x 768k for k nodes (weak scaling). '
                 'Each panel against its own type\'s 1-node run; the panels are not compared with each other.',
-                'Filled markers: mean of 3 runs (r1-r3, n=3); whiskers: min-max of the runs; star: the single-node '
+                'Filled markers: mean of 3 runs (n=3); whiskers: min-max of the runs; star: the single-node '
                 'run on 8 GPUs. Pinned: each rank on its GPU\'s nearest EFA cards (FI_EFA_IFACE).',
                 'Spot, December 2026: p5 in ap-southeast-2 (cluster placement group), p6-b200 in ap-south-1 and g7e '
                 'in us-east-2 (no placement group). PyFR 3.1, order 3, FP32.'])

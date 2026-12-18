@@ -27,7 +27,7 @@
 # Override in the job's environment (VAR=value sbatch ...):
 #   CASES           meshes, NX[xNYxNZ] (default: "128"); run on all nodes of the job. Weak scaling: one
 #                   96x96x(192 x nodes) box, for example "96x96x384" on 2 nodes.
-#   PASSES          run labels; every case runs once per label (default: "i0 r1 r2 r3")
+#   PASSES          run labels; every case runs once per label (default: "run1 run2 run3 run4")
 #   RANKS_PER_NODE  MPI ranks per node (default: 1 rank x all cores on one node, 96 ranks x 2 threads on more)
 #   REQUIRE_TYPES   allowed instance types (default: "hpc7a.96xlarge hpc8a.96xlarge")
 #   BASE_DIR        root of the build, meshes and results (default: /fsx/pyfr)
@@ -65,7 +65,7 @@ PYFR_ENV=${PYFR_ENV:-$BASE_DIR/$FAMILY/3.1/pyfr-3.1-omp-env.sh}
 MESH_DIR=${MESH_DIR:-$BASE_DIR/meshes}
 RESULTS_DIR=${RESULTS_DIR:-$BASE_DIR/results/x86-${SLURM_JOB_ID:-$$}}
 CASES=${CASES:-128}
-PASSES=${PASSES:-"i0 r1 r2 r3"}
+PASSES=${PASSES:-"run1 run2 run3 run4"}
 NN=${SLURM_JOB_NUM_NODES:-1}
 if [ "$NN" = 1 ]; then RPN=${RANKS_PER_NODE:-1}; else RPN=${RANKS_PER_NODE:-96}; fi
 REQUIRE_TYPES=${REQUIRE_TYPES:-"hpc7a.96xlarge hpc8a.96xlarge"}
