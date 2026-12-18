@@ -1,6 +1,6 @@
 # Contributing Benchmark Results — DynamoDB Recorders
 
-Each application ships a small, self-contained recorder at:
+Twelve applications ship a small, self-contained recorder at:
 
 ```
 apps/<App>/dynamodb/record-benchmark.sh
@@ -202,6 +202,8 @@ Either way nothing fails and you keep the JSON.
 ---
 
 ## Automatic recording (built into this repo's benchmark launch scripts)
+
+QuantLib on AWS Batch ([`apps/QuantLib/Batch`](QuantLib/Batch/README.md)) ships no recorder: its image entrypoint `docker/run-benchmark.sh` records nothing.
 
 **You normally don't need to do anything.** Every benchmark launch script under
 `apps/` calls its app's `record-benchmark.sh` automatically, right after the
