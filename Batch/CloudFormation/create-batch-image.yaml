@@ -1,0 +1,273 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: HPC-Application-Best-Practice (AWS Batch) - container image build with AWS CodeBuild
+Metadata:
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      - Label:
+          default: ''
+        Parameters:
+          - RepositoryName
+          - BuildScript
+          - SourceRepository
+          - SourceCommit
+          - SourceBucket
+    ParameterLabels:
+      RepositoryName:
+        default: 'Amazon ECR repository:'
+      BuildScript:
+        default: 'Build script:'
+      SourceRepository:
+        default: 'Git repository:'
+      SourceCommit:
+        default: 'Commit (full ID):'
+      SourceBucket:
+        default: 'Bucket of a source archive (optional):'
+Parameters:
+  RepositoryName:
+    Description: The name of the Amazon ECR repository that the stack creates and the build pushes its images to,
+      for example hpc-applications/<application>, under the ImageRepositoryPrefix of the AWS Batch stack.
+    Type: String
+    AllowedPattern: ^[a-z0-9]+([._-][a-z0-9]+)*(/[a-z0-9]+([._-][a-z0-9]+)*)*$
+  BuildScript:
+    Description: The path, in the repository, of the application's image build script, as the application's
+      README gives it. The build runs it with bash from the repository's root.
+    Type: String
+    AllowedPattern: ^[A-Za-z0-9._/-]+\.sh$
+  SourceRepository:
+    Description: The git repository the build fetches the commit from (anonymous HTTPS, so a public one).
+    Type: String
+    Default: https://github.com/aws-samples/hpc-applications.git
+    AllowedPattern: ^https://[A-Za-z0-9._/-]+$
+  SourceCommit:
+    Description: The full 40-character ID of the commit the build checks out, for example the output of git
+      rev-parse origin/main. A branch or tag name is refused, since it can move. The build checks out the commit
+      detached and stops unless HEAD is that commit.
+    Type: String
+    AllowedPattern: ^[0-9a-f]{40}$
+    ConstraintDescription: Enter a full commit ID, 40 lowercase hexadecimal characters, not a branch or tag name.
+  SourceBucket:
+    Description: 'Optional. The name of an S3 bucket, with versioning on, that holds a .tar.gz archive of your own copy of the repository. The build may read its object versions. A build started with SOURCE_S3_URI=s3://<bucket>/<key>, SOURCE_S3_VERSION_ID and SOURCE_SHA256 builds from that one object version, after checking its sha256, instead of fetching the commit. Leave empty for none.'
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$'
+    ConstraintDescription: 'Leave empty, or enter one S3 bucket name: 3 to 63 lowercase letters, digits, dots and hyphens, with no s3:// prefix, no path and no wildcard.'
+Conditions:
+  HasSourceBucket: !Not
+    - !Equals
+      - !Ref SourceBucket
+      - ''
+Resources:
+  # The images stay when the stack is deleted, as the AMIs of the PCS image template do, and the repository has no
+  # lifecycle policy: a job definition names an image by its tag, so an image that expired would break its jobs.
+  # Image/README.md says how to remove images, and that delete-repository --force removes all of them
+  ImageRepository:
+    Type: AWS::ECR::Repository
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      RepositoryName: !Ref RepositoryName
+      ImageTagMutability: IMMUTABLE
+      ImageScanningConfiguration:
+        ScanOnPush: true
+      EncryptionConfiguration:
+        EncryptionType: AES256
+
+  BuildLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/codebuild/${AWS::StackName}'
+      RetentionInDays: 30
+
+  BuildRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: 2012-10-17
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: codebuild.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      Policies:
+        - PolicyName: ImageBuildPolicy
+          PolicyDocument:
+            Version: 2012-10-17
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub '${BuildLogGroup.Arn}:*'
+              - Effect: Allow
+                Action:
+                  - ecr:GetAuthorizationToken
+                Resource: '*'
+              - Effect: Allow
+                Action:
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:BatchGetImage
+                  - ecr:CompleteLayerUpload
+                  - ecr:DescribeImages
+                  - ecr:GetDownloadUrlForLayer
+                  - ecr:InitiateLayerUpload
+                  - ecr:PutImage
+                  - ecr:UploadLayerPart
+                Resource: !GetAtt ImageRepository.Arn
+              - !If
+                - HasSourceBucket
+                - Effect: Allow
+                  Action:
+                    - s3:GetObjectVersion
+                  Resource: !Sub 'arn:${AWS::Partition}:s3:::${SourceBucket}/*'
+                - !Ref AWS::NoValue
+
+  # One project per architecture: CodeBuild builds natively, so an arm64 image is built on an arm64 host
+  BuildProjectX86:
+    Type: AWS::CodeBuild::Project
+    Properties:
+      Name: !Sub '${AWS::StackName}-x86_64'
+      Description: !Sub 'Builds the x86_64 images of ${BuildScript} and pushes them to ${RepositoryName}'
+      ServiceRole: !GetAtt BuildRole.Arn
+      TimeoutInMinutes: 480
+      Artifacts:
+        Type: NO_ARTIFACTS
+      LogsConfig:
+        CloudWatchLogs:
+          Status: ENABLED
+          GroupName: !Ref BuildLogGroup
+      Environment:
+        Type: LINUX_CONTAINER
+        ComputeType: BUILD_GENERAL1_XLARGE
+        Image: aws/codebuild/amazonlinux-x86_64-standard:5.0
+        PrivilegedMode: true
+        EnvironmentVariables:
+          - Name: IMAGE_ARCH
+            Value: x86_64
+          - Name: IMAGE_REPOSITORY_URI
+            Value: !GetAtt ImageRepository.RepositoryUri
+          - Name: BUILD_SCRIPT
+            Value: !Ref BuildScript
+          - Name: SOURCE_REPOSITORY
+            Value: !Ref SourceRepository
+          - Name: SOURCE_COMMIT
+            Value: !Ref SourceCommit
+          - Name: SOURCE_S3_URI
+            Value: ''
+          - Name: SOURCE_S3_VERSION_ID
+            Value: ''
+          - Name: SOURCE_SHA256
+            Value: ''
+      Source:
+        Type: NO_SOURCE
+        BuildSpec: |
+          version: 0.2
+          env:
+            shell: bash
+          phases:
+            build:
+              commands:
+                - |
+                  set -eo pipefail
+                  die() { echo "ERROR: $*" >&2; exit 1; }
+                  if [ -n "$SOURCE_S3_URI" ]; then
+                    # One object version of an archive, checked against its sha256 before anything of it runs
+                    [[ "$SOURCE_S3_URI" =~ ^s3://([^/]+)/(.+)$ ]] || die "SOURCE_S3_URI must be s3://<bucket>/<key>"
+                    BUCKET="${BASH_REMATCH[1]}"; KEY="${BASH_REMATCH[2]}"
+                    [ -n "$SOURCE_S3_VERSION_ID" ] || die "set SOURCE_S3_VERSION_ID to the object version to build"
+                    [[ "$SOURCE_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "set SOURCE_SHA256 to the archive's sha256"
+                    aws s3api get-object --bucket "$BUCKET" --key "$KEY" --version-id "$SOURCE_S3_VERSION_ID" /tmp/source.tar.gz > /dev/null
+                    echo "$SOURCE_SHA256  /tmp/source.tar.gz" | sha256sum -c -
+                    mkdir -p /tmp/src && tar xzf /tmp/source.tar.gz -C /tmp/src
+                    echo "source: $SOURCE_S3_URI version $SOURCE_S3_VERSION_ID, sha256 $SOURCE_SHA256"
+                  else
+                    # One commit, fetched by its full ID, checked out detached, and checked
+                    [[ "$SOURCE_COMMIT" =~ ^[0-9a-f]{40}$ ]] || die "SOURCE_COMMIT must be a full 40-character commit ID, not '$SOURCE_COMMIT'"
+                    git init -q /tmp/src && cd /tmp/src
+                    git fetch -q --depth 1 "$SOURCE_REPOSITORY" "$SOURCE_COMMIT"
+                    git -c advice.detachedHead=false checkout -q --detach FETCH_HEAD
+                    [ "$(git rev-parse HEAD)" = "$SOURCE_COMMIT" ] || die "HEAD is $(git rev-parse HEAD), not $SOURCE_COMMIT"
+                    echo "source: $SOURCE_REPOSITORY at $SOURCE_COMMIT (detached HEAD)"
+                  fi
+                  cd /tmp/src && bash "$BUILD_SCRIPT"
+
+  BuildProjectArm64:
+    Type: AWS::CodeBuild::Project
+    Properties:
+      Name: !Sub '${AWS::StackName}-arm64'
+      Description: !Sub 'Builds the arm64 images of ${BuildScript} and pushes them to ${RepositoryName}'
+      ServiceRole: !GetAtt BuildRole.Arn
+      TimeoutInMinutes: 480
+      Artifacts:
+        Type: NO_ARTIFACTS
+      LogsConfig:
+        CloudWatchLogs:
+          Status: ENABLED
+          GroupName: !Ref BuildLogGroup
+      Environment:
+        Type: ARM_CONTAINER
+        ComputeType: BUILD_GENERAL1_XLARGE
+        Image: aws/codebuild/amazonlinux-aarch64-standard:3.0
+        PrivilegedMode: true
+        EnvironmentVariables:
+          - Name: IMAGE_ARCH
+            Value: arm64
+          - Name: IMAGE_REPOSITORY_URI
+            Value: !GetAtt ImageRepository.RepositoryUri
+          - Name: BUILD_SCRIPT
+            Value: !Ref BuildScript
+          - Name: SOURCE_REPOSITORY
+            Value: !Ref SourceRepository
+          - Name: SOURCE_COMMIT
+            Value: !Ref SourceCommit
+          - Name: SOURCE_S3_URI
+            Value: ''
+          - Name: SOURCE_S3_VERSION_ID
+            Value: ''
+          - Name: SOURCE_SHA256
+            Value: ''
+      Source:
+        Type: NO_SOURCE
+        BuildSpec: |
+          version: 0.2
+          env:
+            shell: bash
+          phases:
+            build:
+              commands:
+                - |
+                  set -eo pipefail
+                  die() { echo "ERROR: $*" >&2; exit 1; }
+                  if [ -n "$SOURCE_S3_URI" ]; then
+                    # One object version of an archive, checked against its sha256 before anything of it runs
+                    [[ "$SOURCE_S3_URI" =~ ^s3://([^/]+)/(.+)$ ]] || die "SOURCE_S3_URI must be s3://<bucket>/<key>"
+                    BUCKET="${BASH_REMATCH[1]}"; KEY="${BASH_REMATCH[2]}"
+                    [ -n "$SOURCE_S3_VERSION_ID" ] || die "set SOURCE_S3_VERSION_ID to the object version to build"
+                    [[ "$SOURCE_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "set SOURCE_SHA256 to the archive's sha256"
+                    aws s3api get-object --bucket "$BUCKET" --key "$KEY" --version-id "$SOURCE_S3_VERSION_ID" /tmp/source.tar.gz > /dev/null
+                    echo "$SOURCE_SHA256  /tmp/source.tar.gz" | sha256sum -c -
+                    mkdir -p /tmp/src && tar xzf /tmp/source.tar.gz -C /tmp/src
+                    echo "source: $SOURCE_S3_URI version $SOURCE_S3_VERSION_ID, sha256 $SOURCE_SHA256"
+                  else
+                    # One commit, fetched by its full ID, checked out detached, and checked
+                    [[ "$SOURCE_COMMIT" =~ ^[0-9a-f]{40}$ ]] || die "SOURCE_COMMIT must be a full 40-character commit ID, not '$SOURCE_COMMIT'"
+                    git init -q /tmp/src && cd /tmp/src
+                    git fetch -q --depth 1 "$SOURCE_REPOSITORY" "$SOURCE_COMMIT"
+                    git -c advice.detachedHead=false checkout -q --detach FETCH_HEAD
+                    [ "$(git rev-parse HEAD)" = "$SOURCE_COMMIT" ] || die "HEAD is $(git rev-parse HEAD), not $SOURCE_COMMIT"
+                    echo "source: $SOURCE_REPOSITORY at $SOURCE_COMMIT (detached HEAD)"
+                  fi
+                  cd /tmp/src && bash "$BUILD_SCRIPT"
+
+Outputs:
+  RepositoryUri:
+    Description: The Amazon ECR repository of the images
+    Value: !GetAtt ImageRepository.RepositoryUri
+  BuildProjectX86:
+    Description: Start the x86_64 build with aws codebuild start-build --project-name <this>
+    Value: !Ref BuildProjectX86
+  BuildProjectArm64:
+    Description: Start the arm64 build with aws codebuild start-build --project-name <this>
+    Value: !Ref BuildProjectArm64

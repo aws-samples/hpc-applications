@@ -1,0 +1,612 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: HPC-Application-Best-Practice (AWS Batch)
+Metadata:
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      - Label:
+          default: ''
+        Parameters:
+          - PrivateSubnet
+          - ClusterSecurityGroup
+          - MaxInstancesPerQueue
+      - Label:
+          default: Job access
+        Parameters:
+          - NodeReadBucket1
+          - NodeReadBucket2
+          - NodeReadSecretArn
+          - NodeReadParameterName
+          - ImageRepositoryPrefix
+    ParameterLabels:
+      PrivateSubnet:
+        default: 'Private Subnet:'
+      ClusterSecurityGroup:
+        default: 'Security Group:'
+      MaxInstancesPerQueue:
+        default: 'Instances per queue:'
+      NodeReadBucket1:
+        default: 'Bucket the jobs may read:'
+      NodeReadBucket2:
+        default: 'Second bucket the jobs may read:'
+      NodeReadSecretArn:
+        default: 'Secret the jobs may read (ARN):'
+      NodeReadParameterName:
+        default: 'Parameter Store parameter the jobs may read:'
+      ImageRepositoryPrefix:
+        default: 'Amazon ECR repositories of the job images (name prefix):'
+Parameters:
+  PrivateSubnet:
+    Description: Please, enter the ID of the Private Subnet you wish to use (if you
+      want to re-use an existing one), or just leave "AUTO".
+    Type: String
+    AllowedPattern: ^(AUTO|subnet-[0-9a-z]+)$
+    Default: AUTO
+  ClusterSecurityGroup:
+    Description: Please, enter the ID of the Security Group you wish to use (if you
+      want to re-use an existing one), or just leave "AUTO".
+    Type: String
+    AllowedPattern: ^(AUTO|sg-[0-9a-z]+)$
+    Default: AUTO
+  MaxInstancesPerQueue:
+    Description: 'The largest number of instances that each job queue''s compute environment runs at one time. Every compute environment scales to 0 instances when its queue has no job.'
+    Type: String
+    Default: '3'
+    AllowedValues:
+      - '1'
+      - '2'
+      - '3'
+      - '4'
+      - '6'
+      - '9'
+  NodeReadBucket1:
+    Description: 'Optional. The name of an S3 bucket that the jobs may read, for example the bucket that holds a benchmark case. The jobs may list and get its objects, and cannot write to it. Leave empty for none.'
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$'
+    ConstraintDescription: 'Leave empty, or enter one S3 bucket name: 3 to 63 lowercase letters, digits, dots and hyphens, with no s3:// prefix, no path and no wildcard.'
+  NodeReadBucket2:
+    Description: 'Optional. The name of a second S3 bucket that the jobs may read, with the same read-only access. Leave empty for none.'
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$'
+    ConstraintDescription: 'Leave empty, or enter one S3 bucket name: 3 to 63 lowercase letters, digits, dots and hyphens, with no s3:// prefix, no path and no wildcard.'
+  NodeReadSecretArn:
+    Description: 'Optional. The full ARN of one AWS Secrets Manager secret that the jobs may read (secretsmanager:GetSecretValue on that secret only), for example a licence token. Leave empty for none.'
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^arn:aws[a-z-]*:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[A-Za-z0-9/_+=.@-]+-[A-Za-z0-9]{6}$'
+    ConstraintDescription: 'Leave empty, or enter the full ARN of one Secrets Manager secret, which ends with a hyphen and six characters, with no wildcard.'
+  NodeReadParameterName:
+    Description: 'Optional. The full name of one AWS Systems Manager Parameter Store parameter in the stack''s Region, starting with /, that the jobs may read (ssm:GetParameter on that parameter only), for example a licence key stored as a SecureString. Leave empty for none.'
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^/[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$'
+    ConstraintDescription: 'Leave empty, or enter the full name of one Parameter Store parameter, which starts with a slash, such as /my-app/licence-key, with no wildcard.'
+  ImageRepositoryPrefix:
+    Description: 'The start of the names of the Amazon ECR repositories, in this account, that the instances may pull job images from, for example hpc-applications/ for the repositories that create-batch-image.yaml makes as hpc-applications/<application>. Images from public registries such as public.ecr.aws need no permission.'
+    Type: String
+    Default: hpc-applications/
+    AllowedPattern: '^[a-z0-9]+([._/-][a-z0-9]+)*/?$'
+    ConstraintDescription: 'Enter the start of an Amazon ECR repository name, such as hpc-applications/ or my-images/quantlib, with lowercase letters, digits, dots, hyphens, underscores and slashes, and no wildcard.'
+Mappings:
+  # maxvCpus of a compute environment: MaxInstancesPerQueue times the instance type's vCPUs
+  MaxvCpus:
+    '1':
+      Vcpus16: 16
+      Vcpus192: 192
+    '2':
+      Vcpus16: 32
+      Vcpus192: 384
+    '3':
+      Vcpus16: 48
+      Vcpus192: 576
+    '4':
+      Vcpus16: 64
+      Vcpus192: 768
+    '6':
+      Vcpus16: 96
+      Vcpus192: 1152
+    '9':
+      Vcpus16: 144
+      Vcpus192: 1728
+Conditions:
+  CreateVpc: !Equals
+    - !Ref PrivateSubnet
+    - AUTO
+  HasNodeReadBucket1: !Not
+    - !Equals
+      - !Ref NodeReadBucket1
+      - ''
+  HasNodeReadBucket2: !Not
+    - !Equals
+      - !Ref NodeReadBucket2
+      - ''
+  HasNodeReadSecret: !Not
+    - !Equals
+      - !Ref NodeReadSecretArn
+      - ''
+  HasNodeReadParameter: !Not
+    - !Equals
+      - !Ref NodeReadParameterName
+      - ''
+  HasJobAccess: !Or
+    - !Condition HasNodeReadBucket1
+    - !Condition HasNodeReadBucket2
+    - !Condition HasNodeReadSecret
+    - !Condition HasNodeReadParameter
+Resources:
+  HPCNetworkStack:
+    Type: AWS::CloudFormation::Stack
+    Condition: CreateVpc
+    Properties:
+      TemplateURL: https://hpc-applications-best-practice.s3.eu-west-1.amazonaws.com/HPC-Networking.yaml
+
+  # Role of the instances. AWS Batch runs a job's container in the instance's network (host network mode), so a job
+  # can use this role, as a Slurm job can use the node role of the PCS templates. Like that role, it gives only what
+  # this setup needs, on this stack's own resources, where the AWS managed policy AmazonEC2ContainerServiceforEC2Role
+  # gives the same kinds of action on every cluster, repository and log group of the account:
+  # - the ECS agent's calls, on the ECS clusters of this stack's compute environments only. AWS Batch names the
+  #   cluster of a compute environment after it: AWSBatch-<compute environment>-<id> today, and
+  #   <compute environment>_Batch_<id> in the AWS Batch API examples. The compute environments of this stack and of
+  #   batch-queue.yaml are named <stack>-<instance type>. ecs:DiscoverPollEndpoint takes no resource;
+  # - image pulls from the account's Amazon ECR repositories whose names start with ImageRepositoryPrefix, in any
+  #   Region (ecr:GetAuthorizationToken takes no resource);
+  # - the jobs' output to the stack's log group only.
+  # Left out of the managed policy: ecs:CreateCluster (the agent creates only a cluster named "default", when no
+  # cluster is set; AWS Batch sets it), ecs:DeregisterContainerInstance (AWS Batch deregisters the instances),
+  # ecs:UpdateContainerInstancesState (Spot draining; these are On-Demand), and the tag actions ec2:DescribeTags,
+  # ecs:TagResource and ecs:ListTagsForResource (the instances have no container instance tags).
+  BatchInstanceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub 'AWSBatch-node-${AWS::StackName}-${AWS::Region}'
+      Path: /aws-batch/
+      AssumeRolePolicyDocument:
+        Version: 2012-10-17
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ec2.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: BatchInstancePolicy
+          PolicyDocument:
+            Version: 2012-10-17
+            Statement:
+              - Effect: Allow
+                Action:
+                  - ecs:DiscoverPollEndpoint
+                  - ecr:GetAuthorizationToken
+                Resource: '*'
+              - Effect: Allow
+                Action:
+                  - ecs:RegisterContainerInstance
+                  - ecs:SubmitAttachmentStateChanges
+                  - ecs:SubmitContainerStateChange
+                  - ecs:SubmitTaskStateChange
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:cluster/AWSBatch-${AWS::StackName}-*'
+                  - !Sub 'arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:cluster/${AWS::StackName}-*_Batch_*'
+              - Effect: Allow
+                Action:
+                  - ecs:Poll
+                  - ecs:StartTelemetrySession
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:container-instance/AWSBatch-${AWS::StackName}-*/*'
+                  - !Sub 'arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:container-instance/${AWS::StackName}-*_Batch_*/*'
+              - Effect: Allow
+                Action:
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:BatchGetImage
+                  - ecr:GetDownloadUrlForLayer
+                Resource: !Sub 'arn:${AWS::Partition}:ecr:*:${AWS::AccountId}:repository/${ImageRepositoryPrefix}*'
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt JobLogGroup.Arn
+
+  BatchInstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Path: /aws-batch/
+      Roles:
+        - !Ref BatchInstanceRole
+
+  # Role of the jobs: only what the four optional parameters of the "Job access" group name
+  BatchJobRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub 'AWSBatch-job-${AWS::StackName}-${AWS::Region}'
+      Path: /aws-batch/
+      AssumeRolePolicyDocument:
+        Version: 2012-10-17
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      Policies: !If
+        - HasJobAccess
+        - - PolicyName: BatchJobPolicy
+            PolicyDocument:
+              Version: 2012-10-17
+              Statement:
+                - !If
+                  - HasNodeReadBucket1
+                  - Effect: Allow
+                    Action:
+                      - s3:Get*
+                      - s3:List*
+                    Resource:
+                      - !Sub 'arn:${AWS::Partition}:s3:::${NodeReadBucket1}'
+                      - !Sub 'arn:${AWS::Partition}:s3:::${NodeReadBucket1}/*'
+                  - !Ref AWS::NoValue
+                - !If
+                  - HasNodeReadBucket2
+                  - Effect: Allow
+                    Action:
+                      - s3:Get*
+                      - s3:List*
+                    Resource:
+                      - !Sub 'arn:${AWS::Partition}:s3:::${NodeReadBucket2}'
+                      - !Sub 'arn:${AWS::Partition}:s3:::${NodeReadBucket2}/*'
+                  - !Ref AWS::NoValue
+                - !If
+                  - HasNodeReadSecret
+                  - Effect: Allow
+                    Action:
+                      - secretsmanager:GetSecretValue
+                    Resource: !Ref NodeReadSecretArn
+                  - !Ref AWS::NoValue
+                - !If
+                  - HasNodeReadParameter
+                  - Effect: Allow
+                    Action:
+                      - ssm:GetParameter
+                    Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${NodeReadParameterName}'
+                  - !Ref AWS::NoValue
+        - !Ref AWS::NoValue
+
+  # The jobs' output, kept 30 days
+  JobLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/batch/${AWS::StackName}'
+      RetentionInDays: 30
+
+  # Launch template of every compute environment: IMDSv2 only and hop limit 1 (a container in a bridge network cannot
+  # reach the instance metadata service; AWS Batch jobs run in host network mode, where the hop limit does not apply,
+  # so what bounds a job is the instance role above); an encrypted root volume
+  BatchLaunchTemplate:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateName: !Sub 'batch-${AWS::StackName}'
+      LaunchTemplateData:
+        BlockDeviceMappings:
+          - DeviceName: /dev/xvda
+            Ebs:
+              VolumeSize: 100
+              VolumeType: gp3
+              Encrypted: true
+              DeleteOnTermination: true
+        MetadataOptions:
+          HttpTokens: required
+          HttpEndpoint: enabled
+          HttpPutResponseHopLimit: 1
+
+  # Compute environments and job queues: one per instance type, On-Demand, from 0 instances
+  ComputeEnvironmentC7a4xl:
+    Type: AWS::Batch::ComputeEnvironment
+    Properties:
+      ComputeEnvironmentName: !Sub '${AWS::StackName}-c7a-4xlarge'
+      Type: MANAGED
+      State: ENABLED
+      ComputeResources:
+        Type: EC2
+        AllocationStrategy: BEST_FIT_PROGRESSIVE
+        InstanceTypes:
+          - c7a.4xlarge
+        MinvCpus: 0
+        MaxvCpus: !FindInMap [MaxvCpus, !Ref MaxInstancesPerQueue, Vcpus16]
+        InstanceRole: !GetAtt BatchInstanceProfile.Arn
+        LaunchTemplate:
+          LaunchTemplateId: !Ref BatchLaunchTemplate
+          Version: !GetAtt BatchLaunchTemplate.LatestVersionNumber
+        Ec2Configuration:
+          - ImageType: ECS_AL2023
+        Subnets: !If
+          - CreateVpc
+          - - !GetAtt HPCNetworkStack.Outputs.PrivateSubnetA
+            - !GetAtt HPCNetworkStack.Outputs.PrivateSubnetB
+          - - !Ref PrivateSubnet
+        SecurityGroupIds:
+          - !If
+            - CreateVpc
+            - !GetAtt HPCNetworkStack.Outputs.localSG
+            - !Ref ClusterSecurityGroup
+        Tags:
+          Name: !Sub 'batch-c7a-4xlarge-${AWS::StackName}'
+
+  QueueC7a4xl:
+    Type: AWS::Batch::JobQueue
+    Properties:
+      JobQueueName: !Sub '${AWS::StackName}-c7a-4xlarge'
+      Priority: 1
+      State: ENABLED
+      ComputeEnvironmentOrder:
+        - Order: 1
+          ComputeEnvironment: !Ref ComputeEnvironmentC7a4xl
+
+  ComputeEnvironmentC8i4xl:
+    Type: AWS::Batch::ComputeEnvironment
+    Properties:
+      ComputeEnvironmentName: !Sub '${AWS::StackName}-c8i-4xlarge'
+      Type: MANAGED
+      State: ENABLED
+      ComputeResources:
+        Type: EC2
+        AllocationStrategy: BEST_FIT_PROGRESSIVE
+        InstanceTypes:
+          - c8i.4xlarge
+        MinvCpus: 0
+        MaxvCpus: !FindInMap [MaxvCpus, !Ref MaxInstancesPerQueue, Vcpus16]
+        InstanceRole: !GetAtt BatchInstanceProfile.Arn
+        LaunchTemplate:
+          LaunchTemplateId: !Ref BatchLaunchTemplate
+          Version: !GetAtt BatchLaunchTemplate.LatestVersionNumber
+        Ec2Configuration:
+          - ImageType: ECS_AL2023
+        Subnets: !If
+          - CreateVpc
+          - - !GetAtt HPCNetworkStack.Outputs.PrivateSubnetA
+            - !GetAtt HPCNetworkStack.Outputs.PrivateSubnetB
+          - - !Ref PrivateSubnet
+        SecurityGroupIds:
+          - !If
+            - CreateVpc
+            - !GetAtt HPCNetworkStack.Outputs.localSG
+            - !Ref ClusterSecurityGroup
+        Tags:
+          Name: !Sub 'batch-c8i-4xlarge-${AWS::StackName}'
+
+  QueueC8i4xl:
+    Type: AWS::Batch::JobQueue
+    Properties:
+      JobQueueName: !Sub '${AWS::StackName}-c8i-4xlarge'
+      Priority: 1
+      State: ENABLED
+      ComputeEnvironmentOrder:
+        - Order: 1
+          ComputeEnvironment: !Ref ComputeEnvironmentC8i4xl
+
+  ComputeEnvironmentC8g4xl:
+    Type: AWS::Batch::ComputeEnvironment
+    Properties:
+      ComputeEnvironmentName: !Sub '${AWS::StackName}-c8g-4xlarge'
+      Type: MANAGED
+      State: ENABLED
+      ComputeResources:
+        Type: EC2
+        AllocationStrategy: BEST_FIT_PROGRESSIVE
+        InstanceTypes:
+          - c8g.4xlarge
+        MinvCpus: 0
+        MaxvCpus: !FindInMap [MaxvCpus, !Ref MaxInstancesPerQueue, Vcpus16]
+        InstanceRole: !GetAtt BatchInstanceProfile.Arn
+        LaunchTemplate:
+          LaunchTemplateId: !Ref BatchLaunchTemplate
+          Version: !GetAtt BatchLaunchTemplate.LatestVersionNumber
+        Ec2Configuration:
+          - ImageType: ECS_AL2023
+        Subnets: !If
+          - CreateVpc
+          - - !GetAtt HPCNetworkStack.Outputs.PrivateSubnetA
+            - !GetAtt HPCNetworkStack.Outputs.PrivateSubnetB
+          - - !Ref PrivateSubnet
+        SecurityGroupIds:
+          - !If
+            - CreateVpc
+            - !GetAtt HPCNetworkStack.Outputs.localSG
+            - !Ref ClusterSecurityGroup
+        Tags:
+          Name: !Sub 'batch-c8g-4xlarge-${AWS::StackName}'
+
+  QueueC8g4xl:
+    Type: AWS::Batch::JobQueue
+    Properties:
+      JobQueueName: !Sub '${AWS::StackName}-c8g-4xlarge'
+      Priority: 1
+      State: ENABLED
+      ComputeEnvironmentOrder:
+        - Order: 1
+          ComputeEnvironment: !Ref ComputeEnvironmentC8g4xl
+
+  ComputeEnvironmentC7a48xl:
+    Type: AWS::Batch::ComputeEnvironment
+    Properties:
+      ComputeEnvironmentName: !Sub '${AWS::StackName}-c7a-48xlarge'
+      Type: MANAGED
+      State: ENABLED
+      ComputeResources:
+        Type: EC2
+        AllocationStrategy: BEST_FIT_PROGRESSIVE
+        InstanceTypes:
+          - c7a.48xlarge
+        MinvCpus: 0
+        MaxvCpus: !FindInMap [MaxvCpus, !Ref MaxInstancesPerQueue, Vcpus192]
+        InstanceRole: !GetAtt BatchInstanceProfile.Arn
+        LaunchTemplate:
+          LaunchTemplateId: !Ref BatchLaunchTemplate
+          Version: !GetAtt BatchLaunchTemplate.LatestVersionNumber
+        Ec2Configuration:
+          - ImageType: ECS_AL2023
+        Subnets: !If
+          - CreateVpc
+          - - !GetAtt HPCNetworkStack.Outputs.PrivateSubnetA
+            - !GetAtt HPCNetworkStack.Outputs.PrivateSubnetB
+          - - !Ref PrivateSubnet
+        SecurityGroupIds:
+          - !If
+            - CreateVpc
+            - !GetAtt HPCNetworkStack.Outputs.localSG
+            - !Ref ClusterSecurityGroup
+        Tags:
+          Name: !Sub 'batch-c7a-48xlarge-${AWS::StackName}'
+
+  QueueC7a48xl:
+    Type: AWS::Batch::JobQueue
+    Properties:
+      JobQueueName: !Sub '${AWS::StackName}-c7a-48xlarge'
+      Priority: 1
+      State: ENABLED
+      ComputeEnvironmentOrder:
+        - Order: 1
+          ComputeEnvironment: !Ref ComputeEnvironmentC7a48xl
+
+  ComputeEnvironmentC8i48xl:
+    Type: AWS::Batch::ComputeEnvironment
+    Properties:
+      ComputeEnvironmentName: !Sub '${AWS::StackName}-c8i-48xlarge'
+      Type: MANAGED
+      State: ENABLED
+      ComputeResources:
+        Type: EC2
+        AllocationStrategy: BEST_FIT_PROGRESSIVE
+        InstanceTypes:
+          - c8i.48xlarge
+        MinvCpus: 0
+        MaxvCpus: !FindInMap [MaxvCpus, !Ref MaxInstancesPerQueue, Vcpus192]
+        InstanceRole: !GetAtt BatchInstanceProfile.Arn
+        LaunchTemplate:
+          LaunchTemplateId: !Ref BatchLaunchTemplate
+          Version: !GetAtt BatchLaunchTemplate.LatestVersionNumber
+        Ec2Configuration:
+          - ImageType: ECS_AL2023
+        Subnets: !If
+          - CreateVpc
+          - - !GetAtt HPCNetworkStack.Outputs.PrivateSubnetA
+            - !GetAtt HPCNetworkStack.Outputs.PrivateSubnetB
+          - - !Ref PrivateSubnet
+        SecurityGroupIds:
+          - !If
+            - CreateVpc
+            - !GetAtt HPCNetworkStack.Outputs.localSG
+            - !Ref ClusterSecurityGroup
+        Tags:
+          Name: !Sub 'batch-c8i-48xlarge-${AWS::StackName}'
+
+  QueueC8i48xl:
+    Type: AWS::Batch::JobQueue
+    Properties:
+      JobQueueName: !Sub '${AWS::StackName}-c8i-48xlarge'
+      Priority: 1
+      State: ENABLED
+      ComputeEnvironmentOrder:
+        - Order: 1
+          ComputeEnvironment: !Ref ComputeEnvironmentC8i48xl
+
+  ComputeEnvironmentC8g48xl:
+    Type: AWS::Batch::ComputeEnvironment
+    Properties:
+      ComputeEnvironmentName: !Sub '${AWS::StackName}-c8g-48xlarge'
+      Type: MANAGED
+      State: ENABLED
+      ComputeResources:
+        Type: EC2
+        AllocationStrategy: BEST_FIT_PROGRESSIVE
+        InstanceTypes:
+          - c8g.48xlarge
+        MinvCpus: 0
+        MaxvCpus: !FindInMap [MaxvCpus, !Ref MaxInstancesPerQueue, Vcpus192]
+        InstanceRole: !GetAtt BatchInstanceProfile.Arn
+        LaunchTemplate:
+          LaunchTemplateId: !Ref BatchLaunchTemplate
+          Version: !GetAtt BatchLaunchTemplate.LatestVersionNumber
+        Ec2Configuration:
+          - ImageType: ECS_AL2023
+        Subnets: !If
+          - CreateVpc
+          - - !GetAtt HPCNetworkStack.Outputs.PrivateSubnetA
+            - !GetAtt HPCNetworkStack.Outputs.PrivateSubnetB
+          - - !Ref PrivateSubnet
+        SecurityGroupIds:
+          - !If
+            - CreateVpc
+            - !GetAtt HPCNetworkStack.Outputs.localSG
+            - !Ref ClusterSecurityGroup
+        Tags:
+          Name: !Sub 'batch-c8g-48xlarge-${AWS::StackName}'
+
+  QueueC8g48xl:
+    Type: AWS::Batch::JobQueue
+    Properties:
+      JobQueueName: !Sub '${AWS::StackName}-c8g-48xlarge'
+      Priority: 1
+      State: ENABLED
+      ComputeEnvironmentOrder:
+        - Order: 1
+          ComputeEnvironment: !Ref ComputeEnvironmentC8g48xl
+
+Outputs:
+  JobQueues:
+    Description: The job queues, one per instance type
+    Value: !Join
+      - ','
+      - - !Ref QueueC7a4xl
+        - !Ref QueueC8i4xl
+        - !Ref QueueC8g4xl
+        - !Ref QueueC7a48xl
+        - !Ref QueueC8i48xl
+        - !Ref QueueC8g48xl
+  JobRoleArn:
+    Description: The role that the jobs run with (give it as jobRoleArn in a job definition)
+    Value: !GetAtt BatchJobRole.Arn
+    Export:
+      Name: !Sub '${AWS::StackName}-JobRoleArn'
+  InstanceProfileArn:
+    Description: The instance profile of the compute environments' instances
+    Value: !GetAtt BatchInstanceProfile.Arn
+    Export:
+      Name: !Sub '${AWS::StackName}-InstanceProfileArn'
+  LaunchTemplateId:
+    Description: The launch template of the compute environments
+    Value: !Ref BatchLaunchTemplate
+    Export:
+      Name: !Sub '${AWS::StackName}-LaunchTemplateId'
+  LaunchTemplateVersion:
+    Description: The launch template version that every compute environment uses, the built-in ones and those of
+      batch-queue.yaml
+    Value: !GetAtt BatchLaunchTemplate.LatestVersionNumber
+    Export:
+      Name: !Sub '${AWS::StackName}-LaunchTemplateVersion'
+  Subnets:
+    Description: The subnets of the compute environments
+    Value: !If
+      - CreateVpc
+      - !Join
+        - ','
+        - - !GetAtt HPCNetworkStack.Outputs.PrivateSubnetA
+          - !GetAtt HPCNetworkStack.Outputs.PrivateSubnetB
+      - !Ref PrivateSubnet
+    Export:
+      Name: !Sub '${AWS::StackName}-Subnets'
+  SecurityGroup:
+    Description: The security group of the compute environments' instances
+    Value: !If
+      - CreateVpc
+      - !GetAtt HPCNetworkStack.Outputs.localSG
+      - !Ref ClusterSecurityGroup
+    Export:
+      Name: !Sub '${AWS::StackName}-SecurityGroup'
+  JobLogGroup:
+    Description: The CloudWatch Logs group of the jobs (give it as awslogs-group in a job definition)
+    Value: !Ref JobLogGroup
+    Export:
+      Name: !Sub '${AWS::StackName}-JobLogGroup'
+  BatchConsoleUrl:
+    Description: URL of the job queues in the AWS Batch console
+    Value: !Sub 'https://${AWS::Region}.console.aws.amazon.com/batch/home?region=${AWS::Region}#queues'

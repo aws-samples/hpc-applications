@@ -57,6 +57,12 @@ You can build a new HPC cluster with just 1-Click using either:
  * [AWS ParallelCluster](ParallelCluster/README.md) - Open source cluster management tool
  * [AWS Parallel Computing Service (PCS)](PCS/README.md) - Managed HPC cluster service
 
+### Run container jobs with AWS Batch (1-Click deployment)
+
+For jobs that each run on one instance (parameter sweeps, Monte Carlo tasks, single-node benchmarks), you can create
+job queues that start instances only while jobs wait, with:
+ * [AWS Batch](Batch/README.md) - Managed batch job service; jobs run from container images, not sbatch scripts
+
 
 ## HPC application Benchmarks
 In addition to application best practices, this repo will include some HPC application benchmarks. For all the included applications, we've run some benchmarks using public datasets. We'll publish our data and some charts to show the performance and scalability you should be aiming to achieve.
@@ -67,6 +73,8 @@ Twelve applications (all but Abaqus, Quantum ESPRESSO, SIMULIA PowerFLOW and cod
 ## AWS HPC products and services being used
  * [AWS ParallelCluster](https://aws.amazon.com/hpc/parallelcluster/) and its [Documentation](https://docs.aws.amazon.com/parallelcluster/latest/ug/what-is-aws-parallelcluster.html)
  * [AWS Parallel Computing Service (PCS)](https://aws.amazon.com/pcs/) and its [Documentation](https://docs.aws.amazon.com/pcs/latest/userguide/what-is-service.html)
+ * [AWS Batch](https://aws.amazon.com/batch/) and its [Documentation](https://docs.aws.amazon.com/batch/latest/userguide/what-is-batch.html)
+ * [AWS CodeBuild](https://aws.amazon.com/codebuild/) and its [Documentation](https://docs.aws.amazon.com/codebuild/latest/userguide/welcome.html)
  * [Elastic Fabric Adapter](https://aws.amazon.com/hpc/efa/) (EFA) and its [Documentation](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/efa.html)
  * [Amazon FSx for Lustre](https://aws.amazon.com/fsx/lustre/) and its [Documentation](https://docs.aws.amazon.com/fsx/latest/LustreGuide/what-is.html)
  * [Amazon EFS](https://aws.amazon.com/efs/) and its [Documentation](https://docs.aws.amazon.com/efs/latest/ug/whatisefs.html)

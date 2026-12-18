@@ -73,7 +73,7 @@ body:
     id: versions
     attributes:
       label: Software versions
-      description: The application version, the MPI and its version, libfabric and the EFA installer if you know them, the operating system, and the AWS ParallelCluster or AWS PCS version if the cluster used one.
+      description: The application version, the MPI and its version, libfabric and the EFA installer if you know them, the operating system, and the AWS ParallelCluster or AWS PCS version, or AWS Batch, if one was used.
     validations:
       required: true
   - type: checkboxes
