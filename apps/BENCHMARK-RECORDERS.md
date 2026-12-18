@@ -306,7 +306,10 @@ call is:
   whatever the simulations' exit status.
 - **Successful solves only.** Launch scripts that don't use `set -e` capture the
   solver's exit code and skip recording (and skip a zero/garbage time) when the
-  solve failed, so the dataset isn't polluted with failed runs. The benchmark
+  solve failed, so the dataset isn't polluted with failed runs; GROMACS's
+  `GPU/gromacs-mps-benchmark.sbatch`, which runs several simulations at once,
+  records the sum of their ns/day when at least one of them gave a
+  `Performance:` line, whatever their exit status. The benchmark
   scripts of CFX, GROMACS (the x86, Arm and GPU single-simulation launchers),
   LAMMPS, NAMD, OpenFOAM, WRF and ANSYS Mechanical, and LS-DYNA's
   `LS-Dyna.sbatch`, also record a run only when the solver's output shows it
@@ -367,9 +370,10 @@ module load libfabric-aws openmpi
 RECORDER=/fsx/hpc-applications/apps/Fluent/dynamodb/record-benchmark.sh
 CASE=f1_racecar_140m
 
-# 1) Run the solver
+# 1) Run the solver, and keep its exit status (after a pipe, $? is tee's)
 fluentbench.pl "${CASE}" -t"${SLURM_NTASKS}" -cnf=hostfile -mpi=openmpi -norm \
     | tee "solve.${SLURM_JOB_ID}.out"
+solver_rc=${PIPESTATUS[0]}
 
 # 2) Parse the metric(s) from the solver output
 per_iter=$(awk '/Solver wall time per iteration/{v=$(NF-1)} END{print v}' "${CASE}"-*.out)
@@ -385,18 +389,25 @@ if [ -n "${per_iter}" ]; then
     srun --ntasks=1 --nodes=1 "${RECORDER}" \
         --case "${CASE}" --num-cells-million 140 \
         --time-per-iteration "${per_iter}" --num-iterations 25 \
-        --source AcmeCorp
+        --source AcmeCorp \
+        || echo "NOTE: recording failed (non-fatal); the solve was unaffected." >&2
 else
     echo "Solve produced no timing; not recording." >&2
 fi
+
+# 4) End with the solver's status, so that recording never changes the result
+exit "${solver_rc}"
 ```
 
-The same three-step pattern (run → parse → record) applies to every app; only
-the parsing and the app-specific flags change. Practical tips:
+The same pattern (run → parse → record → end with the solver's status) applies
+to every app; only the parsing and the app-specific flags change. Practical tips:
 
 - **Record once**, not once per MPI rank — invoke it as a single task
   (`srun -n1 -N1 ...`), or outside `mpirun`.
 - **Guard it** so you only record runs that actually produced a result.
+- **Keep the solver's exit status.** After a pipe (`| tee`), `$?` is the last
+  command's, so read `${PIPESTATUS[0]}`; make the recorder's failure non-fatal
+  (`|| echo ...`), and end the job with the solver's status.
 - **Preview with `--dry-run`** first; remove it once the output looks right, and
   add `--put` if you have write access to the dataset.
 
