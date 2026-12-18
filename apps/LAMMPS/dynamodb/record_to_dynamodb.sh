@@ -81,7 +81,8 @@ cat > "${DYNAMO_FILE}" <<DYNEOF
 }
 DYNEOF
 
-if aws dynamodb put-item \
+# AWS_CLI_SESSION_ID_DISABLED: AWS CLI v2 then writes no session cache under $HOME.
+if AWS_CLI_SESSION_ID_DISABLED=true aws dynamodb put-item \
         --table-name "${DYNAMODB_TABLE}" \
         --region "${DYNAMODB_REGION}" \
         --item file://"${DYNAMO_FILE}"; then
