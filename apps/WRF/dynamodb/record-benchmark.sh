@@ -505,13 +505,18 @@ fi
 # --- Fallback: recover WRF result metrics from the run logs ------------------
 # When a value wasn't supplied (flag or env), parse it from WRF's rsl.error.0000
 # (or any rsl.error.*) in RUN_DIR. WRF prints a per-timestep
-# "Timing for main: ... <N> elapsed seconds" line; summing the elapsed seconds
-# gives the total integration wall time. This lets the recorder run with no
-# arguments at the end of a benchmark job.
+# "Timing for main: ... <N> elapsed seconds" line, or "Timing for main (dt=
+# <s>): ... <N> elapsed seconds" with an adaptive time step. Summing each
+# line's <N>, the number before "elapsed seconds" (the adaptive line has two
+# fields more, so no fixed field holds it), gives the total integration wall
+# time. This lets the recorder run with no arguments at the end of a benchmark
+# job.
 if [ -z "$TIME_TO_SOLUTION" ]; then
     for _rsl in "$RUN_DIR"/rsl.error.0000 "$RUN_DIR"/rsl.error.* "$RUN_DIR"/log.wrf; do
         [ -f "$_rsl" ] || continue
-        _t="$(awk '/Timing for main/ {sum+=$9; n++} END {if (n>0) printf "%.2f", sum}' "$_rsl" 2>/dev/null)"
+        _t="$(LC_ALL=C awk '{ sub(/\r$/, "") }
+            /Timing for main/ && $NF == "seconds" && $(NF-1) == "elapsed" { sum += $(NF-2); n++ }
+            END { if (n > 0) printf "%.2f", sum }' "$_rsl" 2>/dev/null)"
         if [ -n "$_t" ] && [ "$_t" != "0.00" ]; then TIME_TO_SOLUTION="$_t"; break; fi
     done
 fi
