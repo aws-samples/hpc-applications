@@ -26,11 +26,22 @@
 # Optional env vars (with defaults):
 #   DYNAMODB_TABLE   (default: LAMMPS_Benchmarks)
 #   DYNAMODB_REGION  (default: us-east-1)
+#   RUN_REGION       (default: REGION) the run's Region: recorded only when it
+#                    is a Region name, else region is recorded empty
 
 set -uo pipefail
 
 DYNAMODB_TABLE="${DYNAMODB_TABLE:-LAMMPS_Benchmarks}"
 DYNAMODB_REGION="${DYNAMODB_REGION:-us-east-1}"
+
+# The run's Region: RUN_REGION when set, else REGION (the launcher reads it from the instance metadata). It is
+# recorded only when it is a Region name, ^[a-z]{2}(-[a-z]+)+-[0-9]+$ tested in the C locale (in some locales [a-z]
+# leaves out i); otherwise region is recorded empty, as when the launcher could read none.
+REGION="${RUN_REGION:-${REGION:-}}"
+if [ -n "${REGION}" ] && ! ( LC_ALL=C; [[ "${REGION}" =~ ^[a-z]{2}(-[a-z]+)+-[0-9]+$ ]] ); then
+    echo "WARN: region: '${REGION}' is not a Region name; recorded empty." >&2
+    REGION=""
+fi
 
 # Collect runtime metadata that we don't already have from the benchmark.
 # The MPI the run used: MPI_VERSION when the job gives it, else the version of the mpirun on the PATH, only when it is
