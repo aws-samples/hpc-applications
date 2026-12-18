@@ -187,6 +187,8 @@ OPTIONS
     --solver-type T           Solver family: sparse-direct-symmetric,
                               sparse-direct-nonsymmetric, sparse-direct-complex,
                               pcg-iterative or jcg-iterative.
+                              Also SOLVER_TYPE, or --char solver_type=T. Another
+                              value is left out, with a WARN.
     --mdofs X                 Model size in millions of degrees of freedom.
     --model-name NAME         Model description / name.
     --num-gpus N              GPUs used (0 for CPU-only).
@@ -241,6 +243,9 @@ OPTIONS
     --run-dir DIR             Dir to scan for the solver output when metrics aren't
                               supplied (default: current dir). Lets a launch
                               script call the recorder with no arguments.
+                              A --char scratch_mode=shared is recorded as fsx
+                              when this directory is on a Lustre file system
+                              (FSx for Lustre).
     --out DIR                 Directory for the saved JSON (default: current dir).
     -h, --help                Show this help.
 EOF
@@ -830,7 +835,39 @@ add_n "core_solver_speedup"    "$CORE_SOLVER_SPEEDUP"
 add_n "core_solver_efficiency" "$CORE_SOLVER_EFFICIENCY"
 for pair in "${EXTRA_METRICS[@]:-}"; do [ -n "$pair" ] && add_kv add_n "$pair"; done
 add_s "analysis_type"        "$ANALYSIS_TYPE"
-add_s "solver_type"          "$SOLVER_TYPE"
+# The solver family, one of the five the dataset reads (sparse-direct-symmetric, sparse-direct-nonsymmetric,
+# sparse-direct-complex, pcg-iterative, jcg-iterative): the value chosen above (--solver-type, else SOLVER_TYPE), else
+# the last --char solver_type given. Another value (unknown, PCG, sparse) is left out, with a WARN, and with none given
+# a NOTE says so. A --char scratch_mode=shared (AnsysMechanical.sbatch's word for the shared run directory) is
+# recorded as fsx, the dataset's word for FSx for Lustre, when the run directory is on a Lustre file system (findmnt);
+# on any other it stays shared. Both pairs are taken out of the --char list below, which then adds neither a second
+# solver_type nor the word replaced.
+_solver_family="$SOLVER_TYPE"
+_kept_chars=()
+for _pair in "${EXTRA_CHARS[@]:-}"; do
+    case "$_pair" in
+        "") ;;
+        solver_type=*) [ -n "$SOLVER_TYPE" ] || _solver_family="${_pair#solver_type=}";;
+        scratch_mode=shared)
+            if [ "$(findmnt -n -o FSTYPE --target "$RUN_DIR" 2>/dev/null | head -1)" = "lustre" ]; then
+                _kept_chars+=("scratch_mode=fsx")
+            else
+                _kept_chars+=("$_pair")
+            fi;;
+        *) _kept_chars+=("$_pair");;
+    esac
+done
+EXTRA_CHARS=()
+for _pair in "${_kept_chars[@]:-}"; do [ -z "$_pair" ] || EXTRA_CHARS+=("$_pair"); done
+if [ -z "$_solver_family" ]; then
+    echo "NOTE: solver_type not recorded: no solver family given (--solver-type sparse-direct-symmetric, sparse-direct-nonsymmetric, sparse-direct-complex, pcg-iterative or jcg-iterative)." >&2
+else
+    case "$_solver_family" in
+        sparse-direct-symmetric|sparse-direct-nonsymmetric|sparse-direct-complex|pcg-iterative|jcg-iterative)
+            add_s "solver_type" "$_solver_family";;
+        *) echo "WARN: solver_type: '${_solver_family}' is not one of the solver families (sparse-direct-symmetric, sparse-direct-nonsymmetric, sparse-direct-complex, pcg-iterative, jcg-iterative); left out." >&2;;
+    esac
+fi
 add_s "model_name"           "$MODEL_NAME"
 add_n "mdofs"                "$MDOFS"
 add_n "num_gpus"             "$NUM_GPUS"
