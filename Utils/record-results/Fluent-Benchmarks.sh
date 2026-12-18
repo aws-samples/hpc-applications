@@ -41,6 +41,91 @@ execDate=$(date -Is)
 imds_token=$(curl -fs --connect-timeout 2 --max-time 5 -X PUT "http://169.254.169.254/latest/api/token" -H "X-aws-ec2-metadata-token-ttl-seconds: 21600") || imds_token=""
 region=$(curl -fs --connect-timeout 2 --max-time 5 -H "X-aws-ec2-metadata-token: ${imds_token}" http://169.254.169.254/latest/meta-data/placement/availability-zone) || region=""
 ( LC_ALL=C; [[ "${region}" =~ ^[a-z]{2}(-[a-z0-9]+)+$ ]] ) || region=""
+# The placement group and the network nodes, as the recorders record them (two optional env vars). PLACEMENT_GROUP:
+# the placement group the instances ran in, else the instance metadata's placement/group-name (asked with the token
+# above, and the same limits). Only a placement group name counts (^[A-Za-z0-9._-]{1,255}$, tested in the
+# C locale): a given value of another form is left out with a WARN, and the metadata is then not asked. INSTANCE_IDS:
+# the run's instance ids (space-, comma- or newline-separated), described by EC2's DescribeInstanceTopology (at most
+# 100 a call, in RUN_REGION when that is a Region name: aws_region is a zone) when the AWS CLI is on the
+# PATH. Each answer line whose first three fields are network node ids is one instance: network_nodes_layer1 to
+# _layer3 count the distinct nodes in each field (layer 1 is the top of the network), _layer4 too when every
+# instance's topology has four layers, and network_instances_found counts the lines. Otherwise, or when the call
+# fails, a NOTE says why (a failed call's gives the error's code, never its message), and the row is recorded without
+# them.
+placement_fields=""
+placement_form='^[A-Za-z0-9._-]{1,255}$'
+placement_group_name="${PLACEMENT_GROUP:-}"
+if [ -n "${placement_group_name}" ]; then
+    if ! ( LC_ALL=C; [[ "${placement_group_name}" =~ $placement_form ]] ); then
+        echo "WARN: placement_group: '${placement_group_name}' is not a placement group name; left out." >&2
+        placement_group_name=""
+    fi
+elif [ -n "${imds_token}" ]; then
+    placement_group_name=$(curl -fs --connect-timeout 2 --max-time 5 -H "X-aws-ec2-metadata-token: ${imds_token}" \
+        http://169.254.169.254/latest/meta-data/placement/group-name) || placement_group_name=""
+    ( LC_ALL=C; [[ "${placement_group_name}" =~ $placement_form ]] ) || placement_group_name=""
+fi
+[ -z "${placement_group_name}" ] || placement_fields="    \"placement_group\": {\"S\": \"${placement_group_name}\"},"
+topology_ids=() topology_words=() topology_bad_id=0
+topology_input="${INSTANCE_IDS:-}"
+read -r -d '' -a topology_words <<< "${topology_input//,/ }" || true
+for topology_id in "${topology_words[@]:-}"; do
+    [ -n "${topology_id}" ] || continue
+    if ( LC_ALL=C; [[ "${topology_id}" =~ ^i-[0-9a-f]{8,17}$ ]] ); then
+        case " ${topology_ids[*]:-} " in *" ${topology_id} "*) ;; *) topology_ids+=("${topology_id}") ;; esac
+    else
+        echo "WARN: instance-ids: '${topology_id}' is not an instance id; left out." >&2
+        topology_bad_id=1
+    fi
+done
+if [ "${topology_bad_id}" -eq 1 ]; then
+    echo "NOTE: network nodes not recorded: INSTANCE_IDS holds a value that is not an instance id." >&2
+elif [ "${#topology_ids[@]}" -eq 0 ]; then
+    :   # none given, or separators only
+elif ! command -v aws >/dev/null 2>&1; then
+    echo "NOTE: network nodes not recorded: no AWS CLI on the PATH." >&2
+else
+    topology_region="${RUN_REGION:-}"
+    ( LC_ALL=C; [[ "${topology_region}" =~ ^[a-z]{2}(-[a-z]+)+-[0-9]+$ ]] ) || topology_region=""
+    topology_text="" topology_rc=0
+    for (( topology_i = 0; topology_i < ${#topology_ids[@]}; topology_i += 100 )); do
+        # AWS_CLI_SESSION_ID_DISABLED: AWS CLI v2 then writes no session cache under $HOME.
+        topology_answer="$(AWS_CLI_SESSION_ID_DISABLED=true aws ec2 describe-instance-topology \
+            ${topology_region:+--region "${topology_region}"} --instance-ids "${topology_ids[@]:topology_i:100}" \
+            --query 'Instances[].NetworkNodes' --output text --cli-connect-timeout 5 --cli-read-timeout 10 2>&1)" \
+            || { topology_rc=$?; topology_text="${topology_answer}"; break; }
+        topology_text+="${topology_answer}"$'\n'
+    done
+    if [ "${topology_rc}" -ne 0 ]; then
+        topology_code=$(printf '%s\n' "${topology_text}" | grep -oE 'An error occurred \([A-Za-z0-9.]+\)' | head -1 \
+            | sed -E 's/^An error occurred \((.*)\)$/\1/')
+        topology_hint=""
+        case "${topology_code}" in
+            *Unauthorized*|*AccessDenied*) topology_hint="; the node's role needs ec2:DescribeInstanceTopology" ;;
+        esac
+        echo "NOTE: network nodes not recorded: DescribeInstanceTopology failed" \
+             "(${topology_code:-exit ${topology_rc}})${topology_hint}." >&2
+    else
+        read -r topology_found topology_layer1 topology_layer2 topology_layer3 topology_layer4 \
+            <<< "$(printf '%s\n' "${topology_text}" | awk '
+            $1 ~ /^nn-[0-9a-f]+$/ && $2 ~ /^nn-[0-9a-f]+$/ && $3 ~ /^nn-[0-9a-f]+$/ {
+                n++; for (l = 1; l <= 3; l++) if (!seen[l, $l]++) c[l]++
+                if ($4 ~ /^nn-[0-9a-f]+$/) { n4++; if (!seen[4, $4]++) c[4]++ }
+            }
+            END { if (n) printf "%d %d %d %d %s\n", n, c[1], c[2], c[3], (n4 == n ? c[4] : "") }')"
+        if [ -n "${topology_found}" ]; then
+            for topology_pair in "network_nodes_layer1=${topology_layer1}" "network_nodes_layer2=${topology_layer2}" \
+                    "network_nodes_layer3=${topology_layer3}" "network_nodes_layer4=${topology_layer4}" \
+                    "network_instances_found=${topology_found}"; do
+                [ -n "${topology_pair#*=}" ] || continue
+                topology_line="    \"${topology_pair%%=*}\": {\"N\": \"${topology_pair#*=}\"},"
+                placement_fields+="${placement_fields:+$'\n'}${topology_line}"
+            done
+        else
+            echo "NOTE: network nodes not recorded: DescribeInstanceTopology described none of the instances." >&2
+        fi
+    fi
+fi
 
 # The software stack: CLUSTER_PLATFORM, PC_VERSION and EFA_INSTALLER_VERSION as the job gives them, each else read on
 # this node, the job's own, under RECORDER_SYSROOT (empty but for tests): /opt/parallelcluster/.bootstrapped
@@ -135,6 +220,7 @@ ${mpi_field}
     "cores_x_node": {"N": "${cores_x_node}"},
     "HyperThread": {"S": "NO"},
     "aws_region": {"S": "${region}"},
+${placement_fields}
     "fluent_version": {"S": "${fluentversion}"},
 ${stack_fields}
     "libfabric_version": {"S": "${libfabric_version}"},

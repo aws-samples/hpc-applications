@@ -168,11 +168,14 @@ def test_the_zone_is_recorded(tmp_path, host_tools):
     assert_records(proc, record, tmp_path, ZONE)
 
 
-def test_both_requests_give_up_within_5_seconds_fail_on_an_http_error_and_carry_a_token(tmp_path, host_tools):
+def test_each_request_gives_up_within_5_seconds_fails_on_an_http_error_and_carries_a_token(tmp_path, host_tools):
+    """The token, the zone and, with the token, the placement group (tests/test_uploaders_placement.py)."""
     _, _, requests = run(tmp_path, host_tools)
-    assert len(requests) == 2, requests
+    assert len(requests) == 3, requests
     assert "latest/api/token" in requests[0] and "placement/availability-zone" in requests[1], requests
+    assert "placement/group-name" in requests[2], requests
     assert "X-aws-ec2-metadata-token: stub-token " in requests[1], requests
+    assert "X-aws-ec2-metadata-token: stub-token " in requests[2], requests
     for request in requests:
         words = request.split()
         assert any(w == "--fail" or re.fullmatch(r"-[a-zA-Z]*f[a-zA-Z]*", w) for w in words), request

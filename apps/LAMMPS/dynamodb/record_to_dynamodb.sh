@@ -126,6 +126,98 @@ _stack_field efa_installer_version "${EFA_INSTALLER_VERSION:-}" "$_node_efa_inst
 CLUSTER_NAME="${SLURM_CLUSTER_NAME:-unknown}"
 CONFIG="${SLURM_JOB_NUM_NODES}N-${NRANK_PER_NODE}rpn-${MODEL}-s${SCALE}"
 DYNAMO_FILE="${WORKDIR}/dynamodb_record.json"
+# The placement group and the network nodes, as the recorders record them (two optional env vars). PLACEMENT_GROUP:
+# the placement group the instances ran in, else the instance metadata's placement/group-name (IMDSv2, each request
+# giving up after 5 seconds, 2 to connect). Only a placement group name counts (^[A-Za-z0-9._-]{1,255}$, tested in the
+# C locale): a given value of another form is left out with a WARN, and the metadata is then not asked. INSTANCE_IDS:
+# the run's instance ids (space-, comma- or newline-separated), described by EC2's DescribeInstanceTopology (at most
+# 100 a call, in the run's Region, RUN_REGION else REGION, when that is a Region name) when the AWS CLI is on the
+# PATH. Each answer line whose first three fields are network node ids is one instance: network_nodes_layer1 to
+# _layer3 count the distinct nodes in each field (layer 1 is the top of the network), _layer4 too when every
+# instance's topology has four layers, and network_instances_found counts the lines. Otherwise, or when the call
+# fails, a NOTE says why (a failed call's gives the error's code, never its message), and the row is recorded without
+# them.
+PLACEMENT_FIELDS=""
+_placement_form='^[A-Za-z0-9._-]{1,255}$'
+_placement_group="${PLACEMENT_GROUP:-}"
+if [ -n "${_placement_group}" ]; then
+    if ! ( LC_ALL=C; [[ "${_placement_group}" =~ $_placement_form ]] ); then
+        echo "WARN: placement_group: '${_placement_group}' is not a placement group name; left out." >&2
+        _placement_group=""
+    fi
+else
+    _placement_token=$(curl -fs --connect-timeout 2 --max-time 5 -X PUT "http://169.254.169.254/latest/api/token" \
+        -H "X-aws-ec2-metadata-token-ttl-seconds: 60" 2>/dev/null) || _placement_token=""
+    if [ -n "${_placement_token}" ]; then
+        _placement_group=$(curl -fs --connect-timeout 2 --max-time 5 \
+            -H "X-aws-ec2-metadata-token: ${_placement_token}" \
+            "http://169.254.169.254/latest/meta-data/placement/group-name" 2>/dev/null) || _placement_group=""
+    fi
+    ( LC_ALL=C; [[ "${_placement_group}" =~ $_placement_form ]] ) || _placement_group=""
+fi
+if [ -n "${_placement_group}" ]; then
+    printf -v PLACEMENT_FIELDS '    %-21s {"S": "%s"},' '"placement_group":' "${_placement_group}"
+fi
+_placement_ids=() _placement_words=() _placement_bad_id=0
+_placement_input="${INSTANCE_IDS:-}"
+read -r -d '' -a _placement_words <<< "${_placement_input//,/ }" || true
+for _placement_id in "${_placement_words[@]:-}"; do
+    [ -n "${_placement_id}" ] || continue
+    if ( LC_ALL=C; [[ "${_placement_id}" =~ ^i-[0-9a-f]{8,17}$ ]] ); then
+        case " ${_placement_ids[*]:-} " in *" ${_placement_id} "*) ;; *) _placement_ids+=("${_placement_id}") ;; esac
+    else
+        echo "WARN: instance-ids: '${_placement_id}' is not an instance id; left out." >&2
+        _placement_bad_id=1
+    fi
+done
+if [ "${_placement_bad_id}" -eq 1 ]; then
+    echo "NOTE: network nodes not recorded: INSTANCE_IDS holds a value that is not an instance id." >&2
+elif [ "${#_placement_ids[@]}" -eq 0 ]; then
+    :   # none given, or separators only
+elif ! command -v aws >/dev/null 2>&1; then
+    echo "NOTE: network nodes not recorded: no AWS CLI on the PATH." >&2
+else
+    _topology_region="${RUN_REGION:-${REGION:-}}"
+    ( LC_ALL=C; [[ "${_topology_region}" =~ ^[a-z]{2}(-[a-z]+)+-[0-9]+$ ]] ) || _topology_region=""
+    _topology="" _topology_rc=0
+    for (( _topology_i = 0; _topology_i < ${#_placement_ids[@]}; _topology_i += 100 )); do
+        # AWS_CLI_SESSION_ID_DISABLED: AWS CLI v2 then writes no session cache under $HOME.
+        _topology_answer="$(AWS_CLI_SESSION_ID_DISABLED=true aws ec2 describe-instance-topology \
+            ${_topology_region:+--region "${_topology_region}"} --instance-ids "${_placement_ids[@]:_topology_i:100}" \
+            --query 'Instances[].NetworkNodes' --output text --cli-connect-timeout 5 --cli-read-timeout 10 2>&1)" \
+            || { _topology_rc=$?; _topology="${_topology_answer}"; break; }
+        _topology+="${_topology_answer}"$'\n'
+    done
+    if [ "${_topology_rc}" -ne 0 ]; then
+        _topology_code="$(printf '%s\n' "${_topology}" | grep -oE 'An error occurred \([A-Za-z0-9.]+\)' | head -1 \
+            | sed -E 's/^An error occurred \((.*)\)$/\1/' || true)"
+        _topology_hint=""
+        case "${_topology_code}" in
+            *Unauthorized*|*AccessDenied*) _topology_hint="; the node's role needs ec2:DescribeInstanceTopology" ;;
+        esac
+        echo "NOTE: network nodes not recorded: DescribeInstanceTopology failed" \
+             "(${_topology_code:-exit ${_topology_rc}})${_topology_hint}." >&2
+    else
+        read -r _topology_found _topology_layer1 _topology_layer2 _topology_layer3 _topology_layer4 \
+            <<< "$(printf '%s\n' "${_topology}" | awk '
+            $1 ~ /^nn-[0-9a-f]+$/ && $2 ~ /^nn-[0-9a-f]+$/ && $3 ~ /^nn-[0-9a-f]+$/ {
+                n++; for (l = 1; l <= 3; l++) if (!seen[l, $l]++) c[l]++
+                if ($4 ~ /^nn-[0-9a-f]+$/) { n4++; if (!seen[4, $4]++) c[4]++ }
+            }
+            END { if (n) printf "%d %d %d %d %s\n", n, c[1], c[2], c[3], (n4 == n ? c[4] : "") }')" || true
+        if [ -n "${_topology_found}" ]; then
+            for _topology_pair in "network_nodes_layer1=${_topology_layer1}" \
+                    "network_nodes_layer2=${_topology_layer2}" "network_nodes_layer3=${_topology_layer3}" \
+                    "network_nodes_layer4=${_topology_layer4}" "network_instances_found=${_topology_found}"; do
+                [ -n "${_topology_pair#*=}" ] || continue
+                printf -v _topology_line '    %-21s {"N": "%s"},' "\"${_topology_pair%%=*}\":" "${_topology_pair#*=}"
+                PLACEMENT_FIELDS+="${PLACEMENT_FIELDS:+$'\n'}${_topology_line}"
+            done
+        else
+            echo "NOTE: network nodes not recorded: DescribeInstanceTopology described none of the instances." >&2
+        fi
+    fi
+fi
 
 cat > "${DYNAMO_FILE}" <<DYNEOF
 {
@@ -149,6 +241,7 @@ ${MPI_VERSION_FIELD}
     "os":                 {"S": "${OS_PRETTY}"},
 ${STACK_FIELDS}
     "region":             {"S": "${REGION}"},
+${PLACEMENT_FIELDS}
     "atoms":              {"N": "${ATOMS}"},
     "timesteps":          {"N": "${LOOP_STEPS}"},
     "loop_time_s":        {"N": "${LOOP_TIME}"},

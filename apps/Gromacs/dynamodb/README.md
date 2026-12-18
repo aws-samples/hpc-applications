@@ -45,6 +45,12 @@ Tracking benchmark results in DynamoDB makes it easy to:
 | `pc_version` | S | ParallelCluster's version, or the AWS PCS agent's; left out when neither is found |
 | `efa_installer_version` | S | The EFA installer's version (`EFA_INSTALLER_VERSION`, or `/opt/amazon/efa_installed_packages`); left out when not found |
 | `region` | S | AWS region from IMDSv2 |
+| `placement_group` | S | The placement group the instances ran in (`PLACEMENT_GROUP`, or the instance metadata's `placement/group-name`); left out when there is none |
+| `network_nodes_layer1` | N | Distinct network nodes at layer 1, the top of the network, above the instances in `INSTANCE_IDS` (EC2's `DescribeInstanceTopology`); left out without `INSTANCE_IDS`, or when the call fails (a NOTE says why) |
+| `network_nodes_layer2` | N | The same at layer 2 |
+| `network_nodes_layer3` | N | The same at layer 3 |
+| `network_nodes_layer4` | N | The same at layer 4, when every instance's topology has four layers |
+| `network_instances_found` | N | The instances `DescribeInstanceTopology` described |
 | `atoms` | N | Atoms in the simulation |
 | `nsteps` | N | Timesteps actually run (from `md.log`) |
 | `ns_per_day` | N | GROMACS `Performance:` ns/day value |
@@ -104,6 +110,8 @@ Attach the following inline policy to the role used by your compute nodes (e.g. 
 ```
 
 LAMMPS's optional `record_to_dynamodb.sh` takes the same permission on its own table, `LAMMPS_Benchmarks`: see [`apps/LAMMPS/dynamodb/README.md`](../../LAMMPS/dynamodb/README.md).
+
+To record the network nodes of the instances a job lists in `INSTANCE_IDS` (`network_nodes_layer1` to `network_nodes_layer4` and `network_instances_found`), also allow `ec2:DescribeInstanceTopology` on `"Resource": "*"`. Without it the row is recorded without them, and a NOTE names the missing permission.
 
 ### 3. Place this script under `/fsx/gromacs/scripts/dynamodb/` (or anywhere on shared storage) and uncomment the call site
 
