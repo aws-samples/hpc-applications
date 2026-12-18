@@ -97,6 +97,7 @@ TIME_TO_SOLUTION="${TIME_TO_SOLUTION:-}"
 # LS-DYNA dataset characteristics (env-overridable so a launch script can export them).
 DISCIPLINE="Structural"   # always true for LS-DYNA; override if you must
 ANALYSIS_TYPE="${ANALYSIS_TYPE:-}"
+GLSTAT="${GLSTAT:-}"
 ELEMENT_TYPE="${ELEMENT_TYPE:-}"
 NUM_ELEMENTS_MILLION="${NUM_ELEMENTS_MILLION:-}"
 
@@ -180,6 +181,10 @@ OPTIONS
     --num-elements-million X  Model size in millions of elements.
     --analysis-type T         explicit | implicit | thermal | ...
     --element-type T          e.g. shell, solid, beam.
+    --glstat FILE             LS-DYNA's glstat (or GLSTAT; default: <run
+                              dir>/glstat), read for final_total_energy_ratio.
+                              problem_time_seconds and cycles are read from the
+                              run directory's d3hsp, mes0000 or messag.
     --discipline D            Defaults to Structural.
     --metric NAME=VALUE       Any extra numeric performance metric (repeatable).
     --char NAME=VALUE         Any extra dataset characteristic (repeatable).
@@ -263,6 +268,7 @@ while [ $# -gt 0 ]; do
         --num-elements-million) NUM_ELEMENTS_MILLION="$2"; shift 2;;
         --analysis-type)        ANALYSIS_TYPE="$2"; shift 2;;
         --element-type)         ELEMENT_TYPE="$2"; shift 2;;
+        --glstat)               GLSTAT="$2"; shift 2;;
         --discipline)           DISCIPLINE="$2"; shift 2;;
         --metric)               EXTRA_METRICS+=("$2"); shift 2;;
         --char)                 EXTRA_CHARS+=("$2"); shift 2;;
@@ -720,6 +726,36 @@ for pair in "${EXTRA_METRICS[@]:-}"; do [ -n "$pair" ] && add_kv add_n "$pair"; 
 # Dataset characteristics
 add_s "discipline"           "$DISCIPLINE"
 add_s "analysis_type"        "$ANALYSIS_TYPE"
+# The run's end: problem_time_seconds and cycles, from the last "Problem time =" and "Problem cycle =" lines LS-DYNA
+# prints when the run ends, in the run directory's d3hsp, mes0000 (MPP) or messag (SMP), the first that holds them;
+# final_total_energy_ratio, glstat's last "total energy / initial energy" (--glstat or GLSTAT, default <run dir>/glstat).
+# A number in E notation (1.2000E-01) is written as a plain decimal. Nothing is recorded from a file that is not there,
+# and a glstat given that cannot be read gives a NOTE. A --char or --metric of any of the three names given by the
+# caller (not empty) wins: the item holds each name once.
+_dyna_time="" _dyna_cycles="" _dyna_ratio=""
+for _f in "$RUN_DIR/d3hsp" "$RUN_DIR/mes0000" "$RUN_DIR/messag"; do
+    [ -f "$_f" ] || continue
+    read -r _dyna_time _dyna_cycles <<< "$(LC_ALL=C awk '
+        /^ *Problem time *= *[-+]?[0-9.]+([Ee][-+]?[0-9]+)? *$/ { t = $NF }
+        /^ *Problem cycle *= *[0-9]+ *$/ { c = $NF }
+        END { if (t != "" || c != "") printf "%s %s\n", (t != "" ? t : "-"), (c != "" ? c : "-") }' "$_f" 2>/dev/null)"
+    [ -z "${_dyna_time}${_dyna_cycles}" ] || break
+done
+_glstat="${GLSTAT:-$RUN_DIR/glstat}"
+if [ -f "$_glstat" ] && [ -r "$_glstat" ]; then
+    _dyna_ratio="$(LC_ALL=C awk '/^ *total energy \/ initial energy[.]+ *[-+]?[0-9.]+([Ee][-+]?[0-9]+)? *$/ { r = $NF } END { print r }' "$_glstat" 2>/dev/null)"
+elif [ -n "$GLSTAT" ]; then
+    echo "NOTE: final_total_energy_ratio not recorded: cannot read '${GLSTAT}'." >&2
+fi
+[ "$_dyna_time" != "-" ] || _dyna_time=""
+[ "$_dyna_cycles" != "-" ] || _dyna_cycles=""
+[ -z "$_dyna_time" ] || _dyna_time="$(LC_ALL=C awk -v x="$_dyna_time" 'BEGIN { s = sprintf("%.12f", x + 0); sub(/0+$/, "", s); sub(/[.]$/, "", s); print s }')"
+[ -z "$_dyna_ratio" ] || _dyna_ratio="$(LC_ALL=C awk -v x="$_dyna_ratio" 'BEGIN { s = sprintf("%.12f", x + 0); sub(/0+$/, "", s); sub(/[.]$/, "", s); print s }')"
+_dyna_given=" "
+for _pair in "${EXTRA_CHARS[@]:-}" "${EXTRA_METRICS[@]:-}"; do case "$_pair" in ?*=?*) _dyna_given+="${_pair%%=*} ";; esac; done
+case "$_dyna_given" in *" problem_time_seconds "*) ;; *) add_n "problem_time_seconds" "$_dyna_time";; esac
+case "$_dyna_given" in *" cycles "*) ;; *) add_n "cycles" "$_dyna_cycles";; esac
+case "$_dyna_given" in *" final_total_energy_ratio "*) ;; *) add_n "final_total_energy_ratio" "$_dyna_ratio";; esac
 add_s "element_type"         "$ELEMENT_TYPE"
 add_n "num_elements_million" "$NUM_ELEMENTS_MILLION"
 for pair in "${EXTRA_CHARS[@]:-}"; do [ -n "$pair" ] && add_kv add_char "$pair"; done
