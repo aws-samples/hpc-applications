@@ -1,6 +1,6 @@
 # Contributing Benchmark Results — DynamoDB Recorders
 
-Each application ships a small, self-contained recorder at:
+Twelve applications ship a small, self-contained recorder at:
 
 ```
 apps/<App>/dynamodb/record-benchmark.sh
@@ -24,6 +24,11 @@ OptiStruct, STAR-CCM+, WRF, GROMACS, OpenRadioss, LAMMPS, NAMD**.
 > either, and its benchmark scripts do not call one. They write each run's
 > average time step to `results.csv` in the run directory. See
 > [`apps/CodeSaturne/README.md`](CodeSaturne/README.md).
+>
+> **Exception: QuantLib on AWS Batch.** `apps/QuantLib/Batch` ships no recorder:
+> its image entrypoint `docker/run-benchmark.sh` writes `result.json` to the
+> job's log and records nothing. See
+> [`apps/QuantLib/Batch/README.md`](QuantLib/Batch/README.md).
 
 ---
 
@@ -207,8 +212,9 @@ Either way nothing fails and you keep the JSON.
 `apps/` calls its app's `record-benchmark.sh` automatically, right after the
 solve, except those of Abaqus (`Abaqus.sbatch`), Quantum ESPRESSO
 (`qe-benchmark.sbatch`, noted above), code_saturne (`code_saturne-benchmark.sbatch`,
-noted above), STREAM (`stream.sbatch`) and SIMULIA
-PowerFLOW (`PowerFlow.sbatch`), which ship no recorder, and STAR-CCM+'s
+noted above), QuantLib on AWS Batch (`submit-benchmark.sh`, noted above), STREAM
+(`stream.sbatch`) and SIMULIA PowerFLOW (`PowerFlow.sbatch`), which ship no
+recorder, and STAR-CCM+'s
 `submit_server.sbatch` scripts, which start a server for an interactive client
 rather than a benchmark run. Just run the benchmark as
 usual — and set `SOURCE=<YourOrg>` if you want your rows tagged. The built-in
