@@ -33,8 +33,10 @@ OptiStruct, STAR-CCM+, WRF, GROMACS, OpenRadioss, LAMMPS, NAMD**.
     where it is — nothing fails.
   - `--dry-run` prints the record to stdout and touches neither disk nor AWS.
 - **Auto-detecting.** On a SLURM/EC2 node it fills in instance type, OS, core
-  count, node count, MPI, libfabric and EFA versions for you, so you pass as
-  little as possible.
+  count, node count, MPI, libfabric and EFA versions for you, and the Region,
+  the cluster software (AWS ParallelCluster or AWS PCS and its version, the EFA
+  installer, the kernel, CUDA), the placement group and the transparent huge
+  pages setting, so you pass as little as possible.
 - **Attributed.** Every row is tagged with your source as external provenance.
 
 ## Requirements
@@ -91,12 +93,25 @@ apps/<App>/dynamodb/record-benchmark.sh --help
 | Flag | Meaning |
 |------|---------|
 | `--instance-type TYPE` | EC2 instance type (e.g. `hpc7a.96xlarge`). |
+| `--run-region REGION` | AWS Region the run was made in (or `RUN_REGION`; default: the instance metadata's `placement/region`), recorded as `region`. Only a Region name counts; `--region` is the table's. |
 | `--os NAME` | Operating system (e.g. `"Amazon Linux 2"`). |
+| `--thp-enabled MODE` | Transparent huge pages during the run: `always`, `madvise` or `never` (or `THP_ENABLED`; default: the bracketed word of `/sys/kernel/mm/transparent_hugepage/enabled` on the node that runs the recorder), recorded as `thp_enabled`. |
 | `--num-cores N` | Total cores / MPI ranks used. |
 | `--num-nodes N` | Number of instances / nodes. |
 | `--cores-per-node N` | Cores per node (derived from the two above if omitted). |
 | `--mpi NAME` | MPI implementation (e.g. `openmpi-4`, `intelmpi`). |
+| `--mpi-version VER` | Version of that MPI (or `MPI_VERSION`; e.g. `2021.18`), recorded as an `mpi-version:` entry of `libraries`. Without it, read from the `mpirun` on the `PATH` when that `mpirun` is the MPI `--mpi` names, or `--mpi` is not given. |
 | `--version VER` | Application version (e.g. `2024R2`, `v2512`, `2024.1`). |
+
+**Run conditions** — not read on the node: pass them when you know them (a value
+of another form is left out, with a `WARN:`):
+| Flag | Meaning |
+|------|---------|
+| `--pinning TEXT` | How the ranks were pinned (or `PINNING`; e.g. `flexible-cores`, `compact`, `mpi-default`, `cpubind-bandwidth`), recorded as `pinning`. |
+| `--node-uptimes S[,S...]` | Each node's uptime in seconds when the timed phase started (or `NODE_UPTIMES_SECONDS`), one value per node in the launcher's node order, recorded as `node_uptimes_seconds`, with the smallest as `min_node_uptime_seconds`. |
+| `--fabric NAME` | The fabric the MPI used between the nodes (or `FABRIC`; e.g. `efa`, `tcp`, `shm` on one node), recorded as `fabric`. |
+| `--efa-bytes-sent N` | Bytes the EFA devices sent during the run, summed over the nodes (or `EFA_BYTES_SENT`), recorded as `efa_bytes_sent`. |
+| `--concurrency-at-start N`, `--concurrency-at-end N` | The jobs running on the cluster when the timed phase started and when it ended, this one included (or `CONCURRENCY_AT_START`, `CONCURRENCY_AT_END`), recorded as `concurrency_at_start` and `concurrency_at_end`. |
 
 **Result + dataset description** — recommended; this is what makes a row useful
 for training:
@@ -122,6 +137,20 @@ for training:
 | `--out DIR` | Directory for the saved JSON (default: current dir). |
 | `-h`, `--help` | Full option list (authoritative for that app). |
 
+**Set in the environment only** (no flag). All but `INSTANCE_IDS` and
+`RECORDER_SYSROOT` are read on the node when not set: to replay a run on another
+host, set them, or that host's are recorded. A value of another form is left
+out, with a `WARN:`.
+| Variable | Meaning |
+|----------|---------|
+| `CLUSTER_PLATFORM`, `PC_VERSION` | `ParallelCluster` or `PCS`, and its version (ParallelCluster's, or the AWS PCS agent's), recorded as `cluster_platform` and `pc_version`; read from the node's files when neither is set. |
+| `EFA_INSTALLER_VERSION` | The EFA installer's version, recorded as `efa_installer_version` (the `efa:` entry of `libraries` is the EFA provider's). |
+| `KERNEL` | The kernel release (`uname -r`), recorded as `kernel`. |
+| `CUDA_VERSION` | The CUDA toolkit's version (`nvcc --version`), recorded as `cuda_version`. |
+| `PLACEMENT_GROUP` | The placement group the instances ran in (default: the instance metadata's `placement/group-name`), recorded as `placement_group`. |
+| `INSTANCE_IDS` | The run's instance ids (space-, comma- or newline-separated), for EC2's `DescribeInstanceTopology`: `network_nodes_layer1` to `network_nodes_layer3` (and `network_nodes_layer4` where the topology has four layers) count the distinct network nodes in each layer, layer 1 the top, and `network_instances_found` the instances it described. Needs the AWS CLI and `ec2:DescribeInstanceTopology`; not called with `--no-put` or `--dry-run`. |
+| `RECORDER_SYSROOT` | For tests: a directory put before the paths of the node's files. |
+
 ### Required fields
 
 The model rejects a row that is missing any of:
@@ -139,9 +168,9 @@ list can be composed).
 | App | Discipline | Key result metric(s) | Size metric | Notable extra characteristics |
 |-----|-----------|----------------------|-------------|-------------------------------|
 | **Fluent** | CFD | `--time-to-solution` **or** `--time-per-iteration` + `--num-iterations`; `--solver-rating`, `--solver-speed` (classic `fluentbench.pl`); `--miups` (the 2026 R1 harness; the recorder derives the time per iteration from it and the mesh's cell count, the transcript's `Cell count = N`, recorded as `mesh_cells`, or else from `--num-cells-million`) | `--num-cells-million` | `--case`, `--turbulence-model`, `--solver-type`, `--analysis-type`, `--cell-type`; `x86/Fluent-Benchmark.2026R1.sbatch` also passes `--char warmup_iterations=<N>` (the `WARMUP_ITERATIONS` setting, which the 2026 R1 harness runs twice) and `--char timed_iterations=<N>` (the iterations the harness timed: for a transient case, every iteration of its timed time steps) |
-| **OpenFOAM** | CFD | `--time-to-solution`; `--metric num_iterations=<N>` (the SIMPLE iterations run, the case's `endTime`) | `--mesh-cells-million` | `--solver` (e.g. `simpleFoam`), `--turbulence-model`, `--solver-type`, `--analysis-type` |
-| **GROMACS** | MD | `--time-to-solution`, `--ns-per-day` | `--atoms-million` | `--analysis-type` (NVE/NVT/NPT); the CPU launchers add the run length, whether PME tuning was left on and the threads per rank (`--metric nsteps=<N> --char pme_tuning=on\|off --metric threads_per_rank=<n>`) |
-| **WRF** | Weather | `--time-to-solution` | `--num-cells-million` (domain 1's `e_we × e_sn × e_vert` / 10^6) | `--analysis-type` (forecast/idealized); the WRF scripts also pass `--char simulated_minutes=<min>`, `--char num_timesteps=<N>` and `--char io_form=<n>` |
+| **OpenFOAM** | CFD | `--time-to-solution`; `--metric num_iterations=<N>` (the SIMPLE iterations run, the case's `endTime`); `--decomposition-seconds`, `--renumber-seconds`, `--potential-seconds` and `--simplefoam-seconds` (decomposePar's, renumberMesh's, potentialFoam's and simpleFoam's wall-clock seconds, recorded as `decomposition_seconds`, `renumber_seconds`, `potential_seconds` and `simplefoam_seconds`) | `--mesh-cells-million` | `--solver` (e.g. `simpleFoam`), `--turbulence-model`, `--solver-type`, `--analysis-type` |
+| **GROMACS** | MD | `--time-to-solution`, `--ns-per-day` | `--atoms-million` | `--analysis-type` (NVE/NVT/NPT); the CPU launchers add the run length, whether PME tuning was left on and the threads per rank (`--metric nsteps=<N> --char pme_tuning=on\|off --metric threads_per_rank=<n>`); `GPU/gromacs-benchmark.sbatch` adds `--metric gpu_count=<N> --char gpu_target=<target>` (the GPU family the build targets, e.g. `l40s` or `h100`) and, when `nvcc` gives one, `--char cuda_version=<version>`; `GPU/gromacs-mps-benchmark.sbatch` records the case as `<tpr>-mps`, the analysis type `MPS-throughput` and the sum of its simulations' ns/day, with `--metric mps_concurrent_sims=<N> --metric mps_sims_ok=<n> --char gpu_sharing=MPS --char gpu_model=<GPU>` |
+| **WRF** | Weather | `--time-to-solution`; the WRF scripts also pass `--metric avg_timestep_seconds=<s> --metric median_timestep_seconds=<s> --metric steady_timestep_seconds=<s>` (the mean, median and steady time per timestep, as [`WRF/README.md`](WRF/README.md#key-metrics) defines them) | `--num-cells-million` (domain 1's `e_we × e_sn × e_vert` / 10^6) | `--analysis-type` (forecast/idealized); the WRF scripts also pass `--char simulated_minutes=<min>`, `--char num_timesteps=<N>` and `--char io_form=<n>` |
 | **CFX** | CFD | `--time-to-solution` (the wall clock around `cfx5solve`); the sbatch example adds `--metric cfd_solver_wall_seconds=<s>` (the iterations' time) and `--metric num_iterations=<n>` (outer loop iterations) | `--mesh-cells-million` (millions of elements, from the solver's output file) | see `--help` |
 | **STAR-CCM+** | CFD | `--time-to-solution` (the launchers pass the wall clock around `starccm+`); with `--benchmark-xml FILE`, the XML report of a `-benchmark` run, the time is the report's timed iterations' time (`AverageElapsedTime` x `NumberOfSampleIterations`), a time given is recorded as `starccm_wall_seconds`, and `seconds_per_iteration`, `timed_iterations`, `pre_iterations`, `preclear` and `benchmark_sample_seconds` are recorded from the report | see `--help` | see `--help` |
 | **ANSYS Mechanical** | FEA / structural | `--time-to-solution` (MAPDL's `Elapsed Time (sec)`; the sbatch also records `wall_clock_seconds`) | `--mdofs` (or `MDOFS`) | `--solver-type` (or `SOLVER_TYPE`): `sparse-direct-nonsymmetric`, `sparse-direct-symmetric`, `sparse-direct-complex`, `jcg-iterative`, `pcg-iterative`; `--analysis-type`; `--char memory_mode=InCore\|OutOfCore` (the sbatch records it from MAPDL's `Memory Option:` line, and `unknown` for an output without that line) |
@@ -149,8 +178,45 @@ list can be composed).
 | **LAMMPS** | MD | `--time-to-solution` (the launchers pass LAMMPS's `Loop time`), `--timesteps-per-sec` | `--atoms-million` | `--case` (the `MODEL`), `--char scale=<SCALE>`, `--char timesteps=<N>` (the timesteps LAMMPS ran), `--metric atom_steps_per_sec=<X>` |
 | **NAMD** | MD | `--days-per-ns` (the last `Benchmark time:` line's; the recorder records the time, `time_to_solution_seconds`, as 86,400 x days/ns, seconds per simulated ns, and ns/day = 1 / days/ns unless `--ns-per-day` is given), `--time-to-solution` (the launcher passes NAMD's `WallClock:` time, recorded as `wallclock_seconds`) | `--atoms-million` (or the `Info: <N> ATOMS` line of `namd.out`) | `--case` (the `MODEL`); the recorder reads `nsteps`, `timestep_fs`, `namd_version` and `namd_platform` from `namd.out`, and `x86/namd-benchmark.sbatch` passes the processes per node, the worker threads per process, whether NAMD's AVX-512 tile-list kernels ran and the build's target and instruction set (`--metric procs_per_node=<P> --metric pes_per_proc=<PPN> --char avx512_tiles=on\|off --char target_cpu=<TARGET_CPU> --char isa=avx512\|avx2`) |
 
+> For CFX, the recorder also reads the solver's output file (`--solver-output FILE`,
+> default: the last `<case>_NNN.out` in the run directory) for `max_iterations`,
+> `reached_max_iterations` (true or false: whether the run counted that many outer
+> loop iterations) and `mesh_elements_million` (the mesh's elements, in millions),
+> and records the libfabric the MPI used, `bundled` or `system`, as
+> `mpi_libfabric` (`--mpi-libfabric NAME`; for Intel MPI, read from
+> `I_MPI_OFI_LIBRARY_INTERNAL`).
+> For STAR-CCM+, the `-benchmark` report also gives the mesh's cell count,
+> recorded as `mesh_cells` (and as `mesh_cells_million` when no size is given),
+> and the GPU scripts (`scripts/18.06/gpu/submit_batch.sbatch` and
+> `scripts/21.02/gpu/submit_batch.sbatch`) pass `--metric gpu_count=<N>` and
+> `--char accelerator=gpu`.
+> For ANSYS Mechanical, the sbatch also passes `--char scratch_mode=nvme|shared`
+> (the scratch MAPDL used; the recorder records `shared` as `fsx` when the run
+> directory is on a Lustre file system) and `--metric mapdl_elapsed_seconds=<s>`
+> (MAPDL's own time, also passed as the time), and, when its nodes ran different
+> core counts, `--char task_placement=<host>:<cores>:...` (the nodes' names and
+> core counts) in place of `--cores-per-node`; the recorder records the solver
+> family only when it is one of the five the row lists, else it is left out,
+> with a `WARN:`.
+> For LS-DYNA, the recorder also reads `problem_time_seconds` and `cycles` (the
+> run's closing `Problem time` and `Problem cycle` lines in the run directory's
+> `d3hsp`, `mes0000` or `messag`), `final_total_energy_ratio` (the last total
+> energy over the initial energy in `glstat`, or `--glstat FILE`) and, from
+> `d3hsp` (or `--d3hsp FILE`), `num_elements`, `num_elements_million` when no
+> size is given, and `termination_time_seconds`.
+> For OptiStruct, `--mpi-ranks-per-node N` and `--threads-per-rank N` record the
+> run's layout as `mpi_ranks_per_node` and `threads_per_rank`; with OpenMP
+> threads, `--num-cores` is the MPI processes times the threads per process.
+> For OpenRadioss, the launchers also pass `--metric starter_seconds=<s>`,
+> `--metric total_seconds=<s>` and `--metric radioss_elapsed_seconds=<s>` (the
+> starter's time, the starter's and the engine's together, and the engine's own
+> `ELAPSED TIME`), and the recorder records `--sim-time T` (or `SIM_TIME`, the
+> end time the launchers set) as `sim_time`, and reads `final_time_seconds` (the
+> listing's `FINAL TIME`) and `cycles` (`TOTAL NUMBER OF CYCLES`) from the
+> engine's output.
 > For Fluent, if you omit `--time-to-solution` but pass `--time-per-iteration`
-> and `--num-iterations`, total solve time is computed as their product.
+> and `--num-iterations`, total solve time is computed as their product, or,
+> with `--char timed_iterations=<N>`, as the time per iteration x that count.
 > For anything without a dedicated flag, use `--metric name=value` (numbers) and
 > `--char name=value` (text, or numbers and true or false under the names `--help` lists).
 > For NAMD, on more than one node `x86/namd-benchmark.sbatch` also passes the
@@ -225,8 +291,10 @@ call is:
   `DYNAMODB_RECORDER` (or `CONTRIB_RECORDER`) gets the same arguments, so it
   must accept them.
 - **Non-fatal, and it never changes your job's result.** A missing recorder,
-  missing AWS credentials or a parse miss only prints a `NOTE:`; recording never
-  changes the job's exit status. That status is the solver's (for Fluent's
+  missing AWS credentials, a parse miss, a row the table already holds or a run
+  the recorder refuses (see "Successful solves only") only prints a `NOTE:` or
+  the recorder's `ERROR:`; recording never changes the job's exit status. That
+  status is the solver's (for Fluent's
   benchmark scripts, that of `fluentbench.pl` or the 2026 R1 harness, which run
   Fluent), or, for ANSYS Mechanical, LS-DYNA and NAMD, their script's verdict on
   the solver's output (see
@@ -253,6 +321,15 @@ call is:
   says what its script checks, or for Fluent,
   [`Fluent-Benchmark-2026R1.md`](Fluent/Fluent-Benchmark-2026R1.md) and its
   [`Readme.md`](Fluent/Readme.md).
+  The recorders themselves also refuse a run: they print an `ERROR:`, write no
+  JSON and exit 1, in every mode (`--dry-run` included), when NAMD's `namd.out`
+  (or the file the results were read from) holds a line that starts with
+  `FATAL ERROR` or `ERROR:`; when OpenRadioss's `engine.log` or a `*0001*.out`
+  listing in the run directory holds `RUN KILLED` (the engine stopped the run
+  early); and, for STAR-CCM+, when the `-benchmark` report's timed iterations'
+  time differs from its `SampleElapsedTime` by more than 5%, or when the record
+  would hold the value of `LM_PROJECT`, `PODLIC` or `PODKEY` (the
+  Power-on-Demand key) or a base64 form of it.
 - **Local-first.** As always it writes a local JSON record every run and only
   performs the DynamoDB `put-item` when write access is available.
 
