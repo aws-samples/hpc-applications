@@ -226,6 +226,9 @@ OPTIONS
                               call the recorder with no arguments.
     --out DIR                 Directory for the saved JSON (default: current dir).
     -h, --help                Show this help.
+  A run whose engine.log or *0001*.out listing in the run directory holds
+  "RUN KILLED" (the engine stopped it early) is not recorded: the recorder
+  prints an ERROR and exits 1, with no JSON, in every mode.
 EOF
 }
 
@@ -535,6 +538,18 @@ fi
 SOURCE="$(printf '%s' "$SOURCE" | tr -cd '[:alnum:]')"
 [ -n "$SOURCE" ] || SOURCE="Community"
 [ -n "$TABLE" ]  || TABLE="External_${SOURCE}_${APP_TABLE_SEGMENT}"
+# A run the engine stopped early is not recorded: OpenRadioss ends a run that reaches one of its error limits with
+# "RUN KILLED: <reason>" and still prints NORMAL TERMINATION, so when engine.log or a *0001*.out listing in RUN_DIR
+# holds RUN KILLED, the recorder stops, with no JSON, in every mode.
+for _c in "$RUN_DIR"/engine.log "$RUN_DIR"/*0001*.out; do
+    [ -f "$_c" ] && [ -r "$_c" ] || continue
+    _or_killed="$(LC_ALL=C awk '{ sub(/\r$/, "") } /RUN KILLED/ {
+        s = $0; sub(/^.*RUN KILLED/, "RUN KILLED", s); sub(/[[:space:]]+$/, "", s); print s; exit }' "$_c" 2>/dev/null)"
+    if [ -n "$_or_killed" ]; then
+        echo "ERROR: ${_c} says the engine stopped the run early ('${_or_killed}'); nothing recorded." >&2
+        exit 1
+    fi
+done
 
 errors=0
 require() { if [ -z "${2:-}" ]; then echo "ERROR: missing required field: $1" >&2; errors=1; fi; }
