@@ -32,6 +32,9 @@
 #   GROMACS_TAG
 #   MPI_STACK   (one of: tmpi, openmpi-4, openmpi-5)
 #   MPI_VERSION, LIBFABRIC_VERSION, EFA_VERSION
+#     (MPI_VERSION is recorded only when it is a version of the Open MPI that
+#     MPI_STACK names: openmpi-4, 4.x; openmpi-5, 5.x. A thread-MPI run, tmpi,
+#     records none: it runs no MPI library. "unknown" counts as no version.)
 #   KERNEL_VERSION, OS_PRETTY, PC_VERSION
 #   ATOMS, LOOP_STEPS
 #   NS_PER_DAY, HOUR_PER_NS, WALL_TIME
@@ -53,6 +56,28 @@ DYNAMODB_REGION="${DYNAMODB_REGION:-us-east-1}"
 CLUSTER_NAME="${SLURM_CLUSTER_NAME:-unknown}"
 CONFIG="${SLURM_JOB_NUM_NODES}N-${NRANK_PER_NODE}rpn-${MODEL}"
 DYNAMO_FILE="${WORKDIR}/dynamodb_record.json"
+
+# The MPI the run used. MPI_VERSION is the version the launcher read from the mpirun on the PATH, which need not be
+# the MPI the run used: it is recorded only when it is a version of the Open MPI that MPI_STACK names, never for
+# thread-MPI (tmpi), which runs no MPI library, and as given for a stack the uploader does not know.
+MPI_VERSION_FIELD=""
+case "${MPI_VERSION:-unknown}" in
+    unknown) ;;
+    *)
+        _mpi_line="    \"mpi_version\":        {\"S\": \"${MPI_VERSION}\"},"
+        if ! ( LC_ALL=C; [[ "${MPI_VERSION}" =~ ^[0-9][A-Za-z0-9._+-]{0,31}$ ]] ); then
+            echo "WARN: mpi_version: '${MPI_VERSION}' is not a version; left out." >&2
+        else
+            case "${MPI_STACK}:${MPI_VERSION}" in
+                openmpi-4:4.*|openmpi-5:5.*) MPI_VERSION_FIELD="${_mpi_line}" ;;
+                tmpi:*) echo "NOTE: mpi_version not recorded: thread-MPI (MPI_STACK=tmpi) runs no MPI library." >&2 ;;
+                openmpi-4:*|openmpi-5:*)
+                    echo "NOTE: mpi_version not recorded: ${MPI_VERSION} is not the Open MPI that MPI_STACK names" \
+                         "(${MPI_STACK}): the mpirun on the PATH is not the MPI the run used." >&2 ;;
+                *) MPI_VERSION_FIELD="${_mpi_line}" ;;
+            esac
+        fi ;;
+esac
 
 # Phase 3 hook: append gpu_count and cuda_version only when BOTH are set.
 # When unset (Phase 1 / Phase 2 CPU runs), GPU_FIELDS stays empty and the
@@ -78,7 +103,7 @@ cat > "${DYNAMO_FILE}" <<DYNEOF
     "cluster_name":       {"S": "${CLUSTER_NAME}"},
     "gromacs_tag":        {"S": "${GROMACS_TAG:-unknown}"},
     "mpi_stack":          {"S": "${MPI_STACK}"},
-    "mpi_version":        {"S": "${MPI_VERSION}"},
+${MPI_VERSION_FIELD}
     "libfabric_version":  {"S": "${LIBFABRIC_VERSION}"},
     "efa_version":        {"S": "${EFA_VERSION}"},
     "kernel":             {"S": "${KERNEL_VERSION}"},

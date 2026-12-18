@@ -16,6 +16,9 @@
 #   MODEL, SCALE
 #   NRANK_TOTAL, NRANK_PER_NODE, THREADS_PER_RANK
 #   INSTANCE_TYPE, REGION, LAMMPS_TAG, MPI_STACK
+#   (MPI_STACK, openmpi-4 or openmpi-5, names the run's Open MPI. MPI_VERSION,
+#   optional, is its version; without it, the mpirun on the PATH gives the
+#   version only when it is that Open MPI.)
 #   ATOMS, LOOP_STEPS, LOOP_TIME
 #   TIMESTEPS_PER_SEC, ATOM_STEPS_PER_SEC, WALL_TIME
 #   WORKDIR
@@ -30,7 +33,26 @@ DYNAMODB_TABLE="${DYNAMODB_TABLE:-LAMMPS_Benchmarks}"
 DYNAMODB_REGION="${DYNAMODB_REGION:-us-east-1}"
 
 # Collect runtime metadata that we don't already have from the benchmark.
-MPI_VERSION=$(mpirun --version 2>&1 | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -1)
+# The MPI the run used: MPI_VERSION when the job gives it, else the version of the mpirun on the PATH, only when it is
+# the Open MPI that MPI_STACK names (openmpi-4: 4.x, openmpi-5: 5.x); otherwise mpi_version is left out.
+MPI_VERSION_FIELD=""
+if [ -n "${MPI_VERSION:-}" ]; then
+    if ( LC_ALL=C; [[ "${MPI_VERSION}" =~ ^[0-9][A-Za-z0-9._+-]{0,31}$ ]] ); then
+        MPI_VERSION_FIELD="    \"mpi_version\":        {\"S\": \"${MPI_VERSION}\"},"
+    else
+        echo "WARN: mpi_version: '${MPI_VERSION}' is not a version; left out." >&2
+    fi
+else
+    _mpirun_line=$(mpirun --version 2>/dev/null | head -1)
+    MPI_VERSION=$(printf '%s\n' "${_mpirun_line}" | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -1)
+    case "${MPI_STACK:-}:${MPI_VERSION}:${_mpirun_line}" in
+        openmpi-4:4.*:*"Open MPI"*|openmpi-5:5.*:*"Open MPI"*)
+            MPI_VERSION_FIELD="    \"mpi_version\":        {\"S\": \"${MPI_VERSION}\"}," ;;
+        *)
+            echo "NOTE: mpi_version not recorded: no mpirun on the PATH is the Open MPI that MPI_STACK names" \
+                 "(${MPI_STACK:-}); give MPI_VERSION." >&2 ;;
+    esac
+fi
 LIBFABRIC_VERSION=$(fi_info --version 2>/dev/null | awk '/libfabric:/ {print $2; exit}')
 EFA_VERSION=$(fi_info -p efa -t FI_EP_RDM 2>/dev/null | awk '/version:/ {print $2; exit}')
 KERNEL_VERSION=$(uname -r)
@@ -64,7 +86,7 @@ cat > "${DYNAMO_FILE}" <<DYNEOF
     "cluster_name":       {"S": "${CLUSTER_NAME}"},
     "lammps_tag":         {"S": "${LAMMPS_TAG:-unknown}"},
     "mpi_stack":          {"S": "${MPI_STACK}"},
-    "mpi_version":        {"S": "${MPI_VERSION}"},
+${MPI_VERSION_FIELD}
     "libfabric_version":  {"S": "${LIBFABRIC_VERSION}"},
     "efa_version":        {"S": "${EFA_VERSION}"},
     "kernel":             {"S": "${KERNEL_VERSION}"},

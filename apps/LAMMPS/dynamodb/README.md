@@ -37,7 +37,7 @@ Tracking benchmark results in DynamoDB makes it easy to:
 | `cluster_name` | S | `SLURM_CLUSTER_NAME` |
 | `lammps_tag` | S | LAMMPS git tag built from |
 | `mpi_stack` | S | `openmpi-4` or `openmpi-5` |
-| `mpi_version` | S | `mpirun --version` output |
+| `mpi_version` | S | `MPI_VERSION` when the job gives it, else the version of the Open MPI that `mpi_stack` names (`mpirun --version`); left out when the `mpirun` on the PATH is not that Open MPI |
 | `libfabric_version` | S | `fi_info --version` output |
 | `efa_version` | S | EFA libfabric provider version |
 | `kernel` | S | `uname -r` |

@@ -1,25 +1,26 @@
 #!/bin/bash
 
-# Detect MPI version from Fluent log (most reliable - shows what was actually used)
+# The MPI the run used, for the record's mpi: MPI_VERSION when the job gives it (as mpi holds it: Intel MPI's
+# version, for example 2021.13, or openmpi and its version, for example openmpi 4.1.7), else the Intel MPI that
+# Fluent's log names (INTELMPI_ROOT: what Fluent used). The mpirun on the PATH is not read: Fluent starts an MPI of
+# its own, which need not be that one. With neither, mpi is left out of the record.
 mpi_ver=""
-if ls *.log &>/dev/null; then
-    intelmpi_ver=$(grep "INTELMPI_ROOT=" *.log 2>/dev/null | grep -oP 'mpi/\K[\d.]+' | head -1)
-    if [ -n "$intelmpi_ver" ]; then
-        mpi_ver="${intelmpi_ver}"
-    fi
-fi
-
-# Fallback to mpirun -V if log detection failed
-if [ -z "$mpi_ver" ]; then
-    output=$(mpirun -V 2>&1)
-    if echo "$output" | grep -q "Open MPI"; then
-        mpi_ver="openmpi $(echo "$output" | grep -oP 'Open MPI\) \K[\d.]+')"
-    elif echo "$output" | grep -q "Intel"; then
-        mpi_ver=$(echo "$output" | grep -oP 'Version \K[\d.]+')
+mpi_form='^[A-Za-z0-9][A-Za-z0-9 ._+-]{0,47}$'
+if [ -n "${MPI_VERSION:-}" ]; then
+    if ( LC_ALL=C; [[ "${MPI_VERSION}" =~ $mpi_form ]] ); then
+        mpi_ver="${MPI_VERSION}"
     else
-        mpi_ver="Unknown MPI: $output"
+        echo "WARN: mpi: '${MPI_VERSION}' is not an MPI version; left out." >&2
+    fi
+else
+    mpi_ver=$(grep -h "INTELMPI_ROOT=" *.log 2>/dev/null | grep -oP 'mpi/\K[\d.]+' | head -1)
+    if [ -z "$mpi_ver" ]; then
+        echo "NOTE: mpi not recorded: Fluent's log names no Intel MPI, and the mpirun on the PATH need not be the" \
+             "MPI the run used; give MPI_VERSION." >&2
     fi
 fi
+mpi_field=""
+[ -z "$mpi_ver" ] || mpi_field="    \"mpi\": {\"S\": \"${mpi_ver}\"},"
 
 libfabric_version=${libfabric_version:-$(cat *.log | grep "libfabric version:" | awk '{print $6}' |  head -1)}
 
@@ -90,7 +91,7 @@ cat > ${dynamo_file} <<EOF
     "time_iteration": {"N": "${time_iteration:-0}"},
     "solver_speed": {"N": "${solver_speed:-0}"},
     "solver_rating": {"N": "${solver_rating:-0}"},
-    "mpi": {"S": "${mpi_ver}"},
+${mpi_field}
     "vectorization": {"S": "-platform=intel"},
     "num_cores": {"N": "${SLURM_NPROCS}"},
     "num_nodes": {"N": "${SLURM_JOB_NUM_NODES}"},
