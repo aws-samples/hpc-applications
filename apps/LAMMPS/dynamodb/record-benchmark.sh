@@ -25,7 +25,7 @@
 #   instance_type, operating_system, num_cores, num_instances, libraries
 # Strongly recommended (this is what makes the row USEFUL for training):
 #   benchmark_case            the case/dataset name (e.g. lj, eam, rhodo)
-#   time_to_solution_seconds  total solver wall-clock time (the model's target)
+#   time_to_solution_seconds  LAMMPS's Total wall time (the model's target)
 #   timesteps_per_sec         LAMMPS throughput (timesteps/s from the log)
 #   atoms_million             system size in millions of atoms
 # Optional but valuable:
@@ -173,7 +173,7 @@ OPTIONS
 
   Result + dataset description (recommended):
     --case NAME               Benchmark case / dataset id (e.g. lj, eam, rhodo).
-    --time-to-solution SEC    Total run wall-clock seconds (the model target).
+    --time-to-solution SEC    Wall-clock time; the log's Total wall time wins.
     --concurrency-at-start N  Jobs running on the cluster when the timed phase
                               started, this one included (or
                               CONCURRENCY_AT_START; e.g. squeue -h -t
@@ -231,9 +231,13 @@ OPTIONS
                               With no AWS CLI on the PATH, keep the JSON and exit 0.
     --no-put                  Never call AWS; only write the JSON file.
     --dry-run                 Print the record to stdout; touch no file and no AWS.
-    --run-dir DIR             Dir to scan for log.lammps when metrics aren't
-                              supplied (default: current dir). Lets a launch
-                              script call the recorder with no arguments.
+    --run-dir DIR             Dir to read LAMMPS's log from (default: current
+                              dir): the first of log.lammps, log.run and *.log
+                              there with a "Loop time of" line. Its "Total wall
+                              time: H:MM:SS" line is the time, and a time given
+                              (or else the log's Loop time) is then kept as
+                              loop_seconds. Lets a launch script call the
+                              recorder with no arguments.
     --out DIR                 Directory for the saved JSON (default: current dir).
     -h, --help                Show this help.
 EOF
@@ -530,22 +534,34 @@ if [ -n "$INSTANCE_IDS" ]; then
 fi
 
 # --- Fallback: recover LAMMPS result metrics from log.lammps -----------------
-# When a value wasn't supplied (flag or env), parse it from LAMMPS's log.lammps
-# in RUN_DIR. LAMMPS prints near the end:
+# When a value wasn't supplied (flag or env), parse it from LAMMPS's log in RUN_DIR: the first of log.lammps, log.run
+# and *.log there with a "Loop time of" line. LAMMPS prints near the end:
 #     Loop time of <t> on <P> procs for <N> steps with <A> atoms
-# (fields $4=loop time, $9=steps, $12=atoms). time_to_solution = loop time;
-# timesteps_per_sec = steps / loop time. The version banner "LAMMPS (<date>)"
-# supplies the version. This lets the recorder run with no arguments.
+# (fields $4=loop time, $9=steps, $12=atoms): timesteps_per_sec = steps / loop time. It closes the log with
+#     Total wall time: <H>:<MM>:<SS>
+# its own time over the whole run (setup, the loop and the final output): when that line is there and above 0 s, it
+# is the time recorded, and a time given (--time-to-solution or TIME_TO_SOLUTION: the launchers give the Loop time),
+# or else the log's Loop time, is kept as loop_seconds. Without it, a time given stays the time, and else the Loop time
+# is. The version banner "LAMMPS (<date>)" supplies the version. This lets the recorder run with no arguments.
 _llog=""
 for _c in "$RUN_DIR"/log.lammps "$RUN_DIR"/log.run "$RUN_DIR"/*.log; do
     [ -f "$_c" ] || continue
     if grep -qE '^Loop time of' "$_c" 2>/dev/null; then _llog="$_c"; break; fi
 done
+_lmp_loop=""
 if [ -n "$_llog" ]; then
     _loop="$(grep -E '^Loop time of' "$_llog" 2>/dev/null | tail -1)"
     _lt="$(printf '%s\n' "$_loop" | awk '{print $4}')"
     _ls="$(printf '%s\n' "$_loop" | awk '{print $9}')"
     _at="$(printf '%s\n' "$_loop" | awk '{print $12}')"
+    _twt="$(LC_ALL=C awk '{ sub(/\r$/, "") }
+        /^Total wall time:[[:space:]]*[0-9]+:[0-5][0-9]:[0-5][0-9][[:space:]]*$/ {
+            t = $0; sub(/^Total wall time:[[:space:]]*/, "", t); split(t, p, ":"); s = p[1] * 3600 + p[2] * 60 + p[3] }
+        END { if (s > 0) print s }' "$_llog" 2>/dev/null)"
+    if [ -n "$_twt" ]; then
+        _lmp_loop="${TIME_TO_SOLUTION:-$_lt}"
+        TIME_TO_SOLUTION="$_twt"
+    fi
     [ -n "$TIME_TO_SOLUTION" ]  || TIME_TO_SOLUTION="$_lt"
     [ -n "$TIMESTEPS_PER_SEC" ] || TIMESTEPS_PER_SEC="$(awk -v a="$_lt" -v s="$_ls" 'BEGIN{if (a+0>0 && s!="") printf "%.4f", s/a}')"
     [ -n "$ATOMS_MILLION" ]     || ATOMS_MILLION="$(awk -v x="$_at" 'BEGIN{if (x+0>0) printf "%.6g", x/1000000}')"
@@ -737,6 +753,11 @@ add_n "timesteps_per_sec"    "$TIMESTEPS_PER_SEC"
 for pair in "${EXTRA_METRICS[@]:-}"; do [ -n "$pair" ] && add_kv add_n "$pair"; done
 # Dataset characteristics
 add_s "discipline"           "$DISCIPLINE"
+# The time given, or else the log's Loop time, kept as loop_seconds when LAMMPS's Total wall time is the time (read
+# above); a --char or --metric loop_seconds given by the caller (not empty) wins: the item holds the name once.
+_lmp_loop_given=" "
+for _pair in "${EXTRA_CHARS[@]:-}" "${EXTRA_METRICS[@]:-}"; do case "$_pair" in ?*=?*) _lmp_loop_given+="${_pair%%=*} ";; esac; done
+case "$_lmp_loop_given" in *" loop_seconds "*) ;; *) add_n "loop_seconds" "$_lmp_loop";; esac
 add_s "analysis_type"        "$ANALYSIS_TYPE"
 add_n "atoms_million"        "$ATOMS_MILLION"
 for pair in "${EXTRA_CHARS[@]:-}"; do [ -n "$pair" ] && add_kv add_char "$pair"; done

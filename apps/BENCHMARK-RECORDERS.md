@@ -156,6 +156,11 @@ list can be composed).
 > For NAMD, on more than one node `x86/namd-benchmark.sbatch` also passes the
 > EFA settings it gave NAMD's processes (`--char "efa_settings=<settings>"`, the
 > settings as the job log's `EFA:` line names them, or `libfabric's defaults`).
+> For LAMMPS, when the run directory's log (`log.lammps`) closes with LAMMPS's
+> `Total wall time: H:MM:SS` line, the recorder records that as the time
+> (`time_to_solution_seconds`), and the time given (the launchers pass LAMMPS's
+> `Loop time`), or else the log's `Loop time`, as `loop_seconds`; without that
+> line a time given stays the time.
 
 ---
 
