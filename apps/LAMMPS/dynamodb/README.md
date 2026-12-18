@@ -33,6 +33,7 @@ Tracking benchmark results in DynamoDB makes it easy to:
 | `ranks_total` | N | Total MPI ranks |
 | `ranks_per_node` | N | MPI ranks per node |
 | `threads_per_rank` | N | OpenMP threads per rank |
+| `pinning` | S | How the ranks were pinned (`PINNING`, e.g. `flexible-cores` or `mpi-default`); left out when not given |
 | `instance_type` | S | EC2 instance type from IMDSv2 |
 | `cluster_name` | S | `SLURM_CLUSTER_NAME` |
 | `lammps_tag` | S | LAMMPS git tag built from |

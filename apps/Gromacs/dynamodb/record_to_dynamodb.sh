@@ -74,6 +74,17 @@ if [ -n "${REGION}" ] && ! ( LC_ALL=C; [[ "${REGION}" =~ ^[a-z]{2}(-[a-z]+)+-[0-
 fi
 
 CLUSTER_NAME="${SLURM_CLUSTER_NAME:-unknown}"
+# The pinning the run used, as the recorders record it: PINNING (optional; e.g. flexible-cores, compact, mpi-default,
+# cpubind-bandwidth) as given; nothing is read on the node. Only a pinning name counts: up to 64 letters, digits and
+# ._:,=+- characters, tested in the C locale; another value is left out with a WARN.
+PINNING_FIELD=""
+if [ -n "${PINNING:-}" ]; then
+    if ( LC_ALL=C; [[ "${PINNING}" =~ ^[A-Za-z0-9._:,=+-]{1,64}$ ]] ); then
+        printf -v PINNING_FIELD '    %-21s {"S": "%s"},' '"pinning":' "${PINNING}"
+    else
+        echo "WARN: pinning: '${PINNING}' is not a pinning name; left out." >&2
+    fi
+fi
 CONFIG="${SLURM_JOB_NUM_NODES}N-${NRANK_PER_NODE}rpn-${MODEL}"
 DYNAMO_FILE="${WORKDIR}/dynamodb_record.json"
 # The placement group and the network nodes, as the recorders record them (two optional env vars). PLACEMENT_GROUP:
@@ -253,6 +264,7 @@ cat > "${DYNAMO_FILE}" <<DYNEOF
     "ranks_total":        {"N": "${NRANK_TOTAL}"},
     "ranks_per_node":     {"N": "${NRANK_PER_NODE}"},
     "threads_per_rank":   {"N": "${THREADS_PER_RANK}"},
+${PINNING_FIELD}
     "instance_type":      {"S": "${INSTANCE_TYPE}"},
     "cluster_name":       {"S": "${CLUSTER_NAME}"},
     "gromacs_tag":        {"S": "${GROMACS_TAG:-unknown}"},

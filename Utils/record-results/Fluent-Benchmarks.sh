@@ -197,6 +197,17 @@ kernel_version=""
 efa_version=$(fi_info -p efa -t FI_EP_RDM | grep version | awk '{print $2}'| tail -1)
 
 node=$(cat hostfile | head -1)
+# The pinning the run used, as the recorders record it: PINNING (optional; e.g. flexible-cores, compact, mpi-default,
+# cpubind-bandwidth) as given; nothing is read on the node. Only a pinning name counts: up to 64 letters, digits and
+# ._:,=+- characters, tested in the C locale; another value is left out with a WARN.
+pinning_field=""
+if [ -n "${PINNING:-}" ]; then
+    if ( LC_ALL=C; [[ "${PINNING}" =~ ^[A-Za-z0-9._:,=+-]{1,64}$ ]] ); then
+        pinning_field="    \"pinning\": {\"S\": \"${PINNING}\"},"
+    else
+        echo "WARN: pinning: '${PINNING}' is not a pinning name; left out." >&2
+    fi
+fi
 cores_x_node=$(((SLURM_NPROCS / SLURM_JOB_NUM_NODES ) + ( SLURM_NPROCS % SLURM_JOB_NUM_NODES > 0 )))
 
 
@@ -218,6 +229,7 @@ ${mpi_field}
     "num_cores": {"N": "${SLURM_NPROCS}"},
     "num_nodes": {"N": "${SLURM_JOB_NUM_NODES}"},
     "cores_x_node": {"N": "${cores_x_node}"},
+${pinning_field}
     "HyperThread": {"S": "NO"},
     "aws_region": {"S": "${region}"},
 ${placement_fields}
