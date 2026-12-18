@@ -20,9 +20,8 @@
 #     "Resource": "arn:aws:dynamodb:us-east-1:*:table/Gromacs_Benchmarks"
 #   }
 #
-# See apps/Gromacs/dynamodb/README.md for the full table schema and the
-# manual steps to enable the call site on the internal cluster copy under
-# /fsx/gromacs/scripts/.
+# See apps/Gromacs/dynamodb/README.md for the full table schema and for
+# how to enable the call site in the benchmark scripts.
 #
 # Required env vars (set by the benchmark scripts before sourcing this file):
 #   SLURM_JOB_ID, SLURM_JOB_NUM_NODES, SLURM_CLUSTER_NAME
@@ -40,7 +39,7 @@
 #   NS_PER_DAY, HOUR_PER_NS, WALL_TIME
 #   WORKDIR
 #
-# Optional env vars (Phase 3 — GPU runs only):
+# Optional env vars (GPU runs only):
 #   GPU_COUNT       (Number)  — appended to the record only if BOTH are set
 #   CUDA_VERSION    (String)
 #
@@ -269,8 +268,8 @@ case "${MPI_VERSION:-unknown}" in
         fi ;;
 esac
 
-# Phase 3 hook: append gpu_count and cuda_version only when BOTH are set.
-# When unset (Phase 1 / Phase 2 CPU runs), GPU_FIELDS stays empty and the
+# GPU runs: append gpu_count and cuda_version only when BOTH are set.
+# When either is unset (CPU runs), GPU_FIELDS stays empty and the
 # JSON is emitted without those attributes.
 GPU_FIELDS=""
 if [ -n "${GPU_COUNT:-}" ] && [ -n "${CUDA_VERSION:-}" ]; then

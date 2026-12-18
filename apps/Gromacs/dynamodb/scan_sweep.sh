@@ -1,5 +1,5 @@
 #!/bin/bash
-# Pull means of a Phase 1 scaling sweep from the Gromacs_Benchmarks table.
+# Pull means of a scaling sweep from the Gromacs_Benchmarks table.
 # Mirrors the manual-scan pattern used for the LAMMPS charts: one list of
 # per-replicate ns/day values per cell.
 #
@@ -11,7 +11,7 @@
 # Output (default): one row per (instance, nodes, model) cell with the
 # per-replicate ns/day list and the mean. The chart generators in
 # Doc/img/Gromacs/ take relative values: each cell's median over the median
-# of the sweep's reference cell (see the SCALING_SWEEP.md hand-offs).
+# of the sweep's reference cell (see the SCALING_SWEEP.md runbooks).
 #
 #   instance        nodes  model         ns_per_day_replicates           mean_ns_per_day
 #   hpc8a.96xlarge  1      benchMEM      [100.000, 100.000, 100.000]     100.000
