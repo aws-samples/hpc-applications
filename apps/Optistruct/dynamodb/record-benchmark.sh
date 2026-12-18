@@ -94,6 +94,8 @@ CONCURRENCY_AT_START="${CONCURRENCY_AT_START:-}"
 CONCURRENCY_AT_END="${CONCURRENCY_AT_END:-}"
 ENGINE_VERSION="${OPTISTRUCT_VERSION:-}"
 TIME_TO_SOLUTION="${TIME_TO_SOLUTION:-}"
+MPI_RANKS_PER_NODE="${MPI_RANKS_PER_NODE:-}"
+THREADS_PER_RANK="${THREADS_PER_RANK:-}"
 
 # OptiStruct dataset characteristics (env-overridable so a launch script can export them).
 DISCIPLINE="Structural"   # always true for OptiStruct; override if you must
@@ -137,6 +139,16 @@ OPTIONS
                               /sys/kernel/mm/transparent_hugepage/enabled on the
                               node that runs this script).
     --num-cores N             Total cores (MPI ranks) used.
+                              With OpenMP threads, the MPI processes times the
+                              threads per process.
+    --mpi-ranks-per-node N    MPI processes per node (or MPI_RANKS_PER_NODE),
+                              recorded as mpi_ranks_per_node: a positive whole
+                              number, else left out with a WARN. Not read on the
+                              node.
+    --threads-per-rank N      OpenMP threads per MPI process (or
+                              THREADS_PER_RANK), recorded as threads_per_rank: a
+                              positive whole number, else left out with a WARN.
+                              Not read on the node.
     --num-nodes N             Number of instances/nodes used.
     --node-uptimes S[,S...]   Each node's uptime in seconds when the timed phase
                               started (or NODE_UPTIMES_SECONDS): one value per
@@ -259,6 +271,8 @@ while [ $# -gt 0 ]; do
         --concurrency-at-end) CONCURRENCY_AT_END="$2"; shift 2;;
         --num-dofs-million)   NUM_DOFS_MILLION="$2"; shift 2;;
         --analysis-type)      ANALYSIS_TYPE="$2"; shift 2;;
+        --mpi-ranks-per-node) MPI_RANKS_PER_NODE="$2"; shift 2;;
+        --threads-per-rank)   THREADS_PER_RANK="$2"; shift 2;;
         --discipline)         DISCIPLINE="$2"; shift 2;;
         --metric)             EXTRA_METRICS+=("$2"); shift 2;;
         --char)               EXTRA_CHARS+=("$2"); shift 2;;
@@ -666,6 +680,22 @@ if [ "$_uptimes_ok" -eq 1 ] && [ "${#_uptimes[@]}" -gt 0 ]; then
     esac
 fi
 add_n "cores_per_node"       "$CORES_PER_NODE"
+# MPI processes per node and OpenMP threads per process as given (--mpi-ranks-per-node and --threads-per-rank, or
+# MPI_RANKS_PER_NODE and THREADS_PER_RANK), each a positive whole number; a value of another form is left out, with a
+# WARN. Nothing is read on the node. A --char or --metric of either name given by the caller (not empty) wins: the item
+# holds each name once.
+_os_layout_given=" "
+for _pair in "${EXTRA_CHARS[@]:-}" "${EXTRA_METRICS[@]:-}"; do case "$_pair" in ?*=?*) _os_layout_given+="${_pair%%=*} ";; esac; done
+for _os_pair in "mpi_ranks_per_node:$MPI_RANKS_PER_NODE" "threads_per_rank:$THREADS_PER_RANK"; do
+    _os_name="${_os_pair%%:*}" _os_value="${_os_pair#*:}"
+    case "$_os_layout_given" in *" ${_os_name} "*) continue;; esac
+    [ -n "$_os_value" ] || continue
+    if ! ( LC_ALL=C; [[ "$_os_value" =~ ^[1-9][0-9]*$ ]] ); then
+        echo "WARN: ${_os_name}: '${_os_value}' is not a positive whole number; left out." >&2
+        continue
+    fi
+    add_n "$_os_name" "$_os_value"
+done
 add_s "mpi_implementation"   "$MPI_IMPLEMENTATION"
 # The pinning the run used: --pinning or PINNING as given; nothing is read on the node. Only a pinning name counts
 # (at most 64 letters, digits and ._:,=+-, tested in the C locale): another form is left out. A --char or --metric
