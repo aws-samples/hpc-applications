@@ -66,6 +66,22 @@ time_iteration=$(cat ${benchmark_name}*.out | grep "Solver wall time per iterati
 solver_speed=$(cat ${benchmark_name}*.out   | grep "Solver speed" | awk '{print $4}' | head -1)
 solver_rating=$(cat ${benchmark_name}*.out  | grep "Solver rating" | awk '{print $4}' | head -1)    
 
+# A run is recorded only when its output gives a positive Solver rating: a run that ended before the benchmark's end
+# prints none. Each other metric is recorded only when the output gives it as a number, never as 0.
+number_form='^[0-9]+([.][0-9]+)?([eE][-+]?[0-9]+)?$'
+if ! ( LC_ALL=C; [[ "${solver_rating}" =~ $number_form ]] ) || ! awk -v r="${solver_rating}" 'BEGIN { exit !(r > 0) }'; then
+    echo "ERROR: ${benchmark_name}*.out gives no positive Solver rating; nothing recorded." >&2
+    return 1 2>/dev/null || exit 1
+fi
+metric_fields=""
+for metric in read_case read_data time_iteration solver_speed; do
+    if ( LC_ALL=C; [[ "${!metric}" =~ $number_form ]] ); then
+        metric_fields+="${metric_fields:+$'\n'}    \"${metric}\": {\"N\": \"${!metric}\"},"
+    else
+        echo "NOTE: ${metric} not recorded: ${benchmark_name}*.out gives no number for it." >&2
+    fi
+done
+
 kernel_version=$(uname -a)
 . /etc/os-release
 
@@ -86,10 +102,7 @@ cat > ${dynamo_file} <<EOF
     "Architecture": {"S": "${FLUENT_ARCH}"},
     "dataset": {"S": "${benchmark_name}"},
     "date": {"S": "${execDate}"},
-    "read_case": {"N": "${read_case:-0}"},
-    "read_data": {"N": "${read_data:-0}"},
-    "time_iteration": {"N": "${time_iteration:-0}"},
-    "solver_speed": {"N": "${solver_speed:-0}"},
+${metric_fields}
     "solver_rating": {"N": "${solver_rating:-0}"},
 ${mpi_field}
     "vectorization": {"S": "-platform=intel"},
