@@ -98,10 +98,18 @@ DYNEOF
 if AWS_CLI_SESSION_ID_DISABLED=true aws dynamodb put-item \
         --table-name "${DYNAMODB_TABLE}" \
         --region "${DYNAMODB_REGION}" \
-        --item file://"${DYNAMO_FILE}"; then
+        --item file://"${DYNAMO_FILE}" \
+        --condition-expression "attribute_not_exists(job_id)" 2>"${DYNAMO_FILE}.put-error"; then
     echo "DynamoDB record stored: job_id=${SLURM_JOB_ID} config=${CONFIG}"
+elif grep -q ConditionalCheckFailedException "${DYNAMO_FILE}.put-error" 2>/dev/null; then
+    # A row is written once: the table already holds this job_id and config, and the put changed nothing.
+    echo "NOTE: ${DYNAMODB_TABLE} already holds job_id=${SLURM_JOB_ID} config=${CONFIG}; nothing was written" \
+         "(a row is written once)." >&2
+    echo "      The JSON is kept at ${DYNAMO_FILE}." >&2
 else
+    cat "${DYNAMO_FILE}.put-error" >&2 2>/dev/null || true
     echo "WARNING: DynamoDB put-item failed; record JSON preserved at ${DYNAMO_FILE}" >&2
 fi
+rm -f "${DYNAMO_FILE}.put-error" || true
 
 exit 0

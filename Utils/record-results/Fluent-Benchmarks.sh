@@ -109,4 +109,17 @@ cat > ${dynamo_file} <<EOF
 EOF
 
 # AWS_CLI_SESSION_ID_DISABLED: AWS CLI v2 then writes no session cache under $HOME.
-AWS_CLI_SESSION_ID_DISABLED=true aws dynamodb --region us-east-1 put-item --table-name "${dynamodb_table_name}" --item file://${dynamo_file}
+AWS_CLI_SESSION_ID_DISABLED=true aws dynamodb --region us-east-1 put-item --table-name "${dynamodb_table_name}" --item file://${dynamo_file} \
+    --condition-expression "attribute_not_exists(working_dir)" 2>"${dynamo_file}.put-error"
+put_status=$?
+if [ "$put_status" -ne 0 ] && grep -q ConditionalCheckFailedException "${dynamo_file}.put-error" 2>/dev/null; then
+    # A row is written once: the table already holds this working_dir, and the put changed nothing.
+    echo "NOTE: ${dynamodb_table_name} already holds working_dir=${workdir}; nothing was written" \
+         "(a row is written once)." >&2
+    echo "      The JSON is kept at ${dynamo_file}." >&2
+    put_status=0
+else
+    cat "${dynamo_file}.put-error" >&2 2>/dev/null
+fi
+rm -f "${dynamo_file}.put-error"
+( exit "$put_status" )

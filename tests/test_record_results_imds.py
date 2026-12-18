@@ -159,7 +159,8 @@ def assert_records(proc, record, work: Path, zone: str) -> None:
     table = re.search(r'^dynamodb_table_name="([^"]+)"$', SCRIPT.read_text(), re.MULTILINE)
     assert table, "the script sets no dynamodb_table_name"
     calls = (work / "state" / "aws.log").read_text().splitlines()
-    assert calls == [f"dynamodb --region us-east-1 put-item --table-name {table.group(1)} --item file://{CASE}.json"]
+    assert calls == [f"dynamodb --region us-east-1 put-item --table-name {table.group(1)} --item file://{CASE}.json"
+                     " --condition-expression attribute_not_exists(working_dir)"]
 
 
 def test_the_zone_is_recorded(tmp_path, host_tools):
