@@ -110,7 +110,7 @@ for training:
 | Flag | Meaning |
 |------|---------|
 | `--metric NAME=VALUE` | Any extra **numeric** performance metric (repeatable). |
-| `--char NAME=VALUE` | Any extra **string** dataset characteristic (repeatable). |
+| `--char NAME=VALUE` | Any extra dataset characteristic (repeatable). Stored as text, but as a number (a plain decimal, such as `12` or `0.5`; NAMD's also `1.5e-3`) or as true or false (`true`, `false`, `on`, `off`, `yes` or `no`, in any case) under the names the recorder's `--help` lists for each on its `--char` line; under those names another value is left out, with a `WARN:`. |
 
 **Behavior**
 | Flag | Meaning |
@@ -152,7 +152,7 @@ list can be composed).
 > For Fluent, if you omit `--time-to-solution` but pass `--time-per-iteration`
 > and `--num-iterations`, total solve time is computed as their product.
 > For anything without a dedicated flag, use `--metric name=value` (numbers) and
-> `--char name=value` (strings).
+> `--char name=value` (text, or numbers and true or false under the names `--help` lists).
 > For NAMD, on more than one node `x86/namd-benchmark.sbatch` also passes the
 > EFA settings it gave NAMD's processes (`--char "efa_settings=<settings>"`, the
 > settings as the job log's `EFA:` line names them, or `libfabric's defaults`).
