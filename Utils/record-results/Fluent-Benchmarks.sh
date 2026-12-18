@@ -212,6 +212,27 @@ fi
 [ -z "${thp_setting}" ] || thp_field="    \"thp_enabled\": {\"S\": \"${thp_setting}\"},"
 
 efa_version=$(fi_info -p efa -t FI_EP_RDM | grep version | awk '{print $2}'| tail -1)
+# The fabric the run's MPI used between the nodes, and the bytes the EFA devices sent during the run, summed over the
+# nodes, as the recorders record them: FABRIC and EFA_BYTES_SENT (optional) as given; nothing is read on the node.
+# Only a fabric name (at most 32 lowercase letters, digits and _;+-, e.g. efa, tcp, shm on one node, or a layered
+# libfabric provider such as tcp;ofi_rxm) and a whole number of bytes (each device's hw_counters/tx_bytes after the run
+# less before) count, each tested in the C locale: another value is left out with a WARN, and the other field kept.
+fabric_fields=""
+fabric_form='^[a-z0-9_;+-]{1,32}$'
+if [ -n "${FABRIC:-}" ]; then
+    if ( LC_ALL=C; [[ "${FABRIC}" =~ $fabric_form ]] ); then
+        fabric_fields="    \"fabric\": {\"S\": \"${FABRIC}\"},"
+    else
+        echo "WARN: fabric: '${FABRIC}' is not a fabric name; left out." >&2
+    fi
+fi
+if [ -n "${EFA_BYTES_SENT:-}" ]; then
+    if ( LC_ALL=C; [[ "${EFA_BYTES_SENT}" =~ ^[0-9]+$ ]] ); then
+        fabric_fields+="${fabric_fields:+$'\n'}    \"efa_bytes_sent\": {\"N\": \"${EFA_BYTES_SENT}\"},"
+    else
+        echo "WARN: efa_bytes_sent: '${EFA_BYTES_SENT}' is not a whole number of bytes; left out." >&2
+    fi
+fi
 
 node=$(cat hostfile | head -1)
 # The pinning the run used, as the recorders record it: PINNING (optional; e.g. flexible-cores, compact, mpi-default,
@@ -288,6 +309,7 @@ ${placement_fields}
     "fluent_version": {"S": "${fluentversion}"},
 ${stack_fields}
     "libfabric_version": {"S": "${libfabric_version}"},
+${fabric_fields}
     "s3": {"S": ""},
     "kernel_version": {"S": "${kernel_version}"},
 ${thp_field}

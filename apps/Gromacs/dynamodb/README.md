@@ -42,6 +42,8 @@ Tracking benchmark results in DynamoDB makes it easy to:
 | `mpi_version` | S | Version of the Open MPI that `mpi_stack` names (`mpirun --version`); left out for `tmpi`, and when the `mpirun` on the PATH is not that Open MPI |
 | `libfabric_version` | S | `fi_info --version` output |
 | `efa_version` | S | EFA libfabric provider version |
+| `fabric` | S | The fabric the MPI used between the nodes (`FABRIC`, e.g. `efa`, `tcp`, or `shm` on one node); left out when not given |
+| `efa_bytes_sent` | N | Bytes the EFA devices sent during the run, summed over the nodes (`EFA_BYTES_SENT`); left out when not given |
 | `kernel` | S | `uname -r` |
 | `thp_enabled` | S | Transparent huge pages during the run: `always`, `madvise` or `never` (`THP_ENABLED`, or the node's `/sys/kernel/mm/transparent_hugepage/enabled`); left out when neither gives one |
 | `os` | S | `/etc/os-release` PRETTY_NAME |

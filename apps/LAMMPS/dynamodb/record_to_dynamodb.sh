@@ -75,6 +75,28 @@ else
 fi
 LIBFABRIC_VERSION=$(fi_info --version 2>/dev/null | awk '/libfabric:/ {print $2; exit}')
 EFA_VERSION=$(fi_info -p efa -t FI_EP_RDM 2>/dev/null | awk '/version:/ {print $2; exit}')
+# The fabric the run's MPI used between the nodes, and the bytes the EFA devices sent during the run, summed over the
+# nodes, as the recorders record them: FABRIC and EFA_BYTES_SENT (optional) as given; nothing is read on the node.
+# Only a fabric name (at most 32 lowercase letters, digits and _;+-, e.g. efa, tcp, shm on one node, or a layered
+# libfabric provider such as tcp;ofi_rxm) and a whole number of bytes (each device's hw_counters/tx_bytes after the run
+# less before) count, each tested in the C locale: another value is left out with a WARN, and the other field kept.
+FABRIC_FIELDS=""
+_fabric_form='^[a-z0-9_;+-]{1,32}$'
+if [ -n "${FABRIC:-}" ]; then
+    if ( LC_ALL=C; [[ "${FABRIC}" =~ $_fabric_form ]] ); then
+        printf -v FABRIC_FIELDS '    %-21s {"S": "%s"},' '"fabric":' "${FABRIC}"
+    else
+        echo "WARN: fabric: '${FABRIC}' is not a fabric name; left out." >&2
+    fi
+fi
+if [ -n "${EFA_BYTES_SENT:-}" ]; then
+    if ( LC_ALL=C; [[ "${EFA_BYTES_SENT}" =~ ^[0-9]+$ ]] ); then
+        printf -v _efa_bytes_line '    %-21s {"N": "%s"},' '"efa_bytes_sent":' "${EFA_BYTES_SENT}"
+        FABRIC_FIELDS+="${FABRIC_FIELDS:+$'\n'}${_efa_bytes_line}"
+    else
+        echo "WARN: efa_bytes_sent: '${EFA_BYTES_SENT}' is not a whole number of bytes; left out." >&2
+    fi
+fi
 KERNEL_VERSION=$(uname -r)
 # The transparent huge pages setting during the run, as the recorders record it: THP_ENABLED (optional: always,
 # madvise or never) as given, else the bracketed word of /sys/kernel/mm/transparent_hugepage/enabled on this node, the
@@ -303,6 +325,7 @@ ${PINNING_FIELD}
 ${MPI_VERSION_FIELD}
     "libfabric_version":  {"S": "${LIBFABRIC_VERSION}"},
     "efa_version":        {"S": "${EFA_VERSION}"},
+${FABRIC_FIELDS}
     "kernel":             {"S": "${KERNEL_VERSION}"},
 ${THP_FIELD}
     "os":                 {"S": "${OS_PRETTY}"},
