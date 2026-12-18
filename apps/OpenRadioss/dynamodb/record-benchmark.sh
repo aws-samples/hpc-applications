@@ -22,7 +22,7 @@
 #   instance_type, operating_system, num_cores, num_instances, libraries
 # Strongly recommended (this is what makes the row USEFUL for training):
 #   benchmark_case            the dataset/model name (e.g. Taurus10M)
-#   time_to_solution_seconds  total solver wall-clock time (the model's target)
+#   time_to_solution_seconds  the engine's ELAPSED TIME (the model's target)
 #   num_elements_million      model size in millions of finite elements
 #   analysis_type             explicit / crash / ...
 # Optional but valuable:
@@ -161,7 +161,7 @@ OPTIONS
 
   Result + dataset description (recommended):
     --case NAME               Benchmark case / model id (e.g. Taurus10M, Neon1M).
-    --time-to-solution SEC    Total solver wall-clock seconds (the model target).
+    --time-to-solution SEC    Wall-clock time; the engine's ELAPSED TIME wins.
     --concurrency-at-start N  Jobs running on the cluster when the timed phase
                               started, this one included (or
                               CONCURRENCY_AT_START; e.g. squeue -h -t
@@ -218,9 +218,12 @@ OPTIONS
                               With no AWS CLI on the PATH, keep the JSON and exit 0.
     --no-put                  Never call AWS; only write the JSON file.
     --dry-run                 Print the record to stdout; touch no file and no AWS.
-    --run-dir DIR             Dir to scan for the engine log when metrics aren't
-                              supplied (default: current dir). Lets a launch
-                              script call the recorder with no arguments.
+    --run-dir DIR             Dir to read the engine's output from (default:
+                              current dir). The last line of engine.log and the
+                              *0001*.out listings there that is all "ELAPSED
+                              TIME = <s> s" is the time, and a time given is
+                              then kept as engine_seconds. Lets a launch script
+                              call the recorder with no arguments.
     --out DIR                 Directory for the saved JSON (default: current dir).
     -h, --help                Show this help.
 EOF
@@ -505,15 +508,28 @@ if [ -n "$INSTANCE_IDS" ]; then
 fi
 
 # --- Fallback: recover OpenRadioss result metrics from the engine log --------
-# When a value wasn't supplied (flag or env), parse the OpenRadioss engine log
-# in RUN_DIR. OpenRadioss prints an "ELAPSED TIME : <N>" (or "= <N>") line near
-# the end of the engine run; that is its own solver wall time. This lets the
-# recorder run with no arguments at the end of a benchmark job.
-if [ -z "$TIME_TO_SOLUTION" ]; then
-    _orln="$(grep -rhiE 'ELAPSED TIME[[:space:]]*[:=]' "$RUN_DIR"/engine.log "$RUN_DIR"/*0001*.out 2>/dev/null | tail -1)"
-    if [ -n "$_orln" ]; then
-        TIME_TO_SOLUTION="$(printf '%s\n' "$_orln" | grep -oE '[0-9]+(\.[0-9]+)?' | tail -1)"
-    fi
+# OpenRadioss closes its engine run with "ELAPSED TIME = <s> s", its own wall time over the run: the time recorded.
+# Its progress lines hold ELAPSED TIME too, followed by "REMAINING TIME=", so only a line that is all ELAPSED TIME,
+# "=" or ":", a number and an optional "s" counts: the last such line of engine.log and the *0001*.out listings in
+# RUN_DIR (awk is given only the files there that can be read). When there is one, a time given
+# (--time-to-solution or TIME_TO_SOLUTION: the launchers give the engine's wall time around mpirun) is kept as
+# engine_seconds; without one, a time given stays the time. This lets the recorder run with no arguments at the end
+# of a benchmark job.
+_or_logs=()
+for _c in "$RUN_DIR"/engine.log "$RUN_DIR"/*0001*.out; do
+    if [ -f "$_c" ] && [ -r "$_c" ]; then _or_logs+=("$_c"); fi
+done
+_or_elapsed=""
+if [ "${#_or_logs[@]}" -gt 0 ]; then
+    _or_elapsed="$(LC_ALL=C awk '{ sub(/\r$/, ""); u = toupper($0) }
+        u ~ /^[[:space:]]*ELAPSED TIME[[:space:]]*[:=][[:space:]]*[0-9]+([.][0-9]+)?[[:space:]]*S?[[:space:]]*$/ {
+            t = u; sub(/^[^:=]*[:=][[:space:]]*/, "", t); sub(/[[:space:]]*S?[[:space:]]*$/, "", t) }
+        END { if (t != "") print t }' "${_or_logs[@]}" 2>/dev/null)"
+fi
+_or_engine=""
+if [ -n "$_or_elapsed" ]; then
+    _or_engine="$TIME_TO_SOLUTION"
+    TIME_TO_SOLUTION="$_or_elapsed"
 fi
 
 SOURCE="$(printf '%s' "$SOURCE" | tr -cd '[:alnum:]')"
@@ -686,6 +702,11 @@ case "$_concurrency_given" in *" concurrency_at_start "*) ;; *) add_n "concurren
 case "$_concurrency_given" in *" concurrency_at_end "*) ;; *) add_n "concurrency_at_end" "$CONCURRENCY_AT_END";; esac
 for pair in "${EXTRA_METRICS[@]:-}"; do [ -n "$pair" ] && add_kv add_n "$pair"; done
 add_s "discipline"           "$DISCIPLINE"
+# The time given, kept as engine_seconds when the engine's ELAPSED TIME is the time (read above); a --char or
+# --metric engine_seconds given by the caller (not empty) wins: the item holds the name once.
+_or_engine_given=" "
+for _pair in "${EXTRA_CHARS[@]:-}" "${EXTRA_METRICS[@]:-}"; do case "$_pair" in ?*=?*) _or_engine_given+="${_pair%%=*} ";; esac; done
+case "$_or_engine_given" in *" engine_seconds "*) ;; *) add_n "engine_seconds" "$_or_engine";; esac
 add_n "num_elements_million" "$NUM_ELEMENTS_MILLION"
 add_s "analysis_type"        "$ANALYSIS_TYPE"
 add_s "element_type"         "$ELEMENT_TYPE"
