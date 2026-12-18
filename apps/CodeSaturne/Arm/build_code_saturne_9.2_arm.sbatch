@@ -127,7 +127,7 @@ cmake_install() {
   local tb=$1 sub=$2 pfx=$3; shift 3
   local d; d=$(unpack "$tb")
   log "build $d"
-  cmake -S "$BUILD_DIR/$d/$sub" -B "$BUILD_DIR/$d/build" -DCMAKE_INSTALL_PREFIX="$pfx" \
+  cmake -S "$BUILD_DIR/$d/$sub" -B "$BUILD_DIR/$d/build" -DCMAKE_INSTALL_PREFIX="$pfx" -DCMAKE_INSTALL_LIBDIR=lib \
     -DCMAKE_C_COMPILER="$CC" -DCMAKE_CXX_COMPILER="$CXX" -DCMAKE_Fortran_COMPILER="$FC" "$@" > "$BUILD_DIR/$d.cmake.log" 2>&1 \
     || { tail -40 "$BUILD_DIR/$d.cmake.log"; die "cmake $d"; }
   cmake --build "$BUILD_DIR/$d/build" --parallel "$NPROC" > "$BUILD_DIR/$d.build.log" 2>&1 \
