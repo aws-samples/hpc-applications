@@ -49,7 +49,7 @@
 
 set -eo pipefail   # no -u: /etc/profile on Ubuntu trips nounset
 export HOME=${HOME:-/tmp}
-source /etc/profile
+source /etc/profile || true
 module load openmpi5 libfabric-aws
 
 CS_ENV=${CS_ENV:-/fsx/code_saturne/x86_64-znver4/9.2.0/env.sh}
