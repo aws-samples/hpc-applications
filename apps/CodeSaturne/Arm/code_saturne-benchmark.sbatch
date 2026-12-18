@@ -70,6 +70,8 @@ die() { echo "ERROR: $*" >&2; exit 1; }
 
 [[ -f "$CS_ENV" ]] || die "no $CS_ENV: build first with Arm/build_code_saturne_9.2_arm.sbatch"
 source "$CS_ENV"
+# Open MPI's libraries: lib, or lib64 where lib holds no libmpi.so (as on Amazon Linux 2023)
+MPI_LIB=$MPI_HOME/lib; [[ -e $MPI_LIB/libmpi.so ]] || MPI_LIB=$MPI_HOME/lib64
 [[ "$ITERATIONS" =~ ^[0-9]+$ ]] && (( ITERATIONS >= 42 )) || die "ITERATIONS must be a whole number, 42 or more"
 [[ "$NRUNS" =~ ^[1-9][0-9]*$ ]] || die "NRUNS must be a whole number, 1 or more"
 [[ "$DEV_SETTINGS" == 0 || "$DEV_SETTINGS" == 1 ]] || die "DEV_SETTINGS must be 0 or 1"
@@ -135,7 +137,7 @@ CDIR=$CASE/BUNDLE/BENCH_F128_02
 MESH=$CASE/BUNDLE/BENCH_F128_PREPROCESS/RESU/extrude_128/mesh_output.csm
 ldd "$CDIR/SRC/cs_solver" > "$RD/ldd.txt"
 grep -q "not found" "$RD/ldd.txt" && die "cs_solver has unresolved libraries (see $RD/ldd.txt)"
-grep -q "$MPI_HOME/lib/libmpi" "$RD/ldd.txt" || die "cs_solver does not link $MPI_HOME (see $RD/ldd.txt)"
+grep -q "$MPI_LIB/libmpi" "$RD/ldd.txt" || die "cs_solver does not link $MPI_HOME (see $RD/ldd.txt)"
 
 # ---- versions, and facts from every node (instance, placement, network topology)
 {

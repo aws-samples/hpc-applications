@@ -60,6 +60,8 @@ esac
 MCPU=${MCPU:-$PART_MCPU}
 PREFIX=${PREFIX:-/fsx/code_saturne/aarch64-$MCPU/9.2.0}
 MPI_HOME=${MPI_HOME:-/opt/amazon/openmpi5}
+# Open MPI's libraries: lib, or lib64 where lib holds no libmpi.so (as on Amazon Linux 2023)
+MPI_LIB=$MPI_HOME/lib; [[ -e $MPI_LIB/libmpi.so ]] || MPI_LIB=$MPI_HOME/lib64
 BUILD_DIR=${BUILD_DIR:-/tmp/code_saturne-build-${SLURM_JOB_ID:-$$}}
 NPROC=$(env -u OMP_NUM_THREADS nproc)
 
@@ -89,7 +91,7 @@ OPT="-O3 -fPIC -fopenmp -mcpu=$MCPU"
 export CFLAGS="$OPT -I$MPI_HOME/include -std=gnu17 -Wno-error=implicit-function-declaration -Wno-error=incompatible-pointer-types -Wno-error=int-conversion"
 export CXXFLAGS="$OPT -I$MPI_HOME/include"
 export FFLAGS="$OPT" FCFLAGS="$OPT"
-export LDFLAGS="-L$MPI_HOME/lib -Wl,-rpath,$MPI_HOME/lib -lmpi"
+export LDFLAGS="-L$MPI_LIB -Wl,-rpath,$MPI_LIB -lmpi"
 export PATH="$MPI_HOME/bin:$PATH"
 export CMAKE_POLICY_VERSION_MINIMUM=3.5   # CMake 4 refuses METIS's old cmake_minimum_required
 
@@ -167,7 +169,7 @@ cxxf=$($CS config --cxxflags)
 lib=$(ls "$CS_PREFIX"/lib/libsaturne*.so | head -1)
 ldd "$lib" > "$BUILD_DIR/ldd.txt"
 grep -q "not found" "$BUILD_DIR/ldd.txt" && die "unresolved libraries in $lib"
-grep -q "$MPI_HOME/lib/libmpi" "$BUILD_DIR/ldd.txt" || die "$lib does not link $MPI_HOME"
+grep -q "$MPI_LIB/libmpi" "$BUILD_DIR/ldd.txt" || die "$lib does not link $MPI_HOME"
 # Scotch builds static libraries, linked into libsaturne
 nm -D "$lib" > "$BUILD_DIR/nm.txt"
 grep -q " SCOTCH_dgraphPart$" "$BUILD_DIR/nm.txt" || die "$lib has no PT-Scotch (SCOTCH_dgraphPart)"
