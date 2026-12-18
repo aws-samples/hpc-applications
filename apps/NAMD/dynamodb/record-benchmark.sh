@@ -243,6 +243,9 @@ OPTIONS
   (namd_version, namd_platform), the steps run (nsteps: the sum of the "TCL:
   Running for <N> steps" lines when the config runs NAMD with run or minimize
   commands, else "Info: NUMBER OF STEPS") and "Info: TIMESTEP" (timestep_fs).
+  A run whose namd.out (or the file the results were read from) holds a line
+  that starts with "FATAL ERROR" or "ERROR:" is not recorded: the recorder
+  prints an ERROR and exits 1, with no JSON, in every mode.
 EOF
 }
 
@@ -587,6 +590,17 @@ fi
 SOURCE="$(printf '%s' "$SOURCE" | tr -cd '[:alnum:]')"
 [ -n "$SOURCE" ] || SOURCE="Community"
 [ -n "$TABLE" ]  || TABLE="External_${SOURCE}_${APP_TABLE_SEGMENT}"
+# A run NAMD stopped with an error is not recorded: when namd.out in the run directory, or the file the results were
+# read from, holds a line that starts with "FATAL ERROR" or "ERROR:" (NAMD's error lines), the recorder stops, with
+# no JSON, in every mode.
+for _c in "$RUN_DIR/namd.out" "$_namdout"; do
+    [ -n "$_c" ] && [ -f "$_c" ] && [ -r "$_c" ] || continue
+    _namd_error="$(LC_ALL=C awk '{ sub(/\r$/, "") } /^(FATAL ERROR|ERROR:)/ { print; exit }' "$_c" 2>/dev/null)"
+    if [ -n "$_namd_error" ]; then
+        echo "ERROR: ${_c} reports an error ('${_namd_error}'); nothing recorded." >&2
+        exit 1
+    fi
+done
 
 errors=0
 require() { if [ -z "${2:-}" ]; then echo "ERROR: missing required field: $1" >&2; errors=1; fi; }
