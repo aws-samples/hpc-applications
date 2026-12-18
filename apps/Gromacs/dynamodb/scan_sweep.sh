@@ -48,7 +48,8 @@ while (( $# > 0 )); do
             REGION="$1"
             ;;
         -h|--help)
-            sed -n '2,30p' "$0"
+            # The header comment: line 2 up to the first line that is not a comment.
+            awk 'NR == 1 { next } !/^#/ { exit } { print }' "$0"
             exit 0
             ;;
         *)
