@@ -75,6 +75,7 @@ PLACEMENT_GROUP="${PLACEMENT_GROUP:-}"
 INSTANCE_IDS="${INSTANCE_IDS:-}"
 NUM_CORES="${NUM_CORES:-}"
 NUM_INSTANCES="${NUM_INSTANCES:-}"
+NODE_UPTIMES_SECONDS="${NODE_UPTIMES_SECONDS:-}"
 CORES_PER_NODE="${CORES_PER_NODE:-}"
 PINNING="${PINNING:-}"
 MPI_IMPLEMENTATION="${MPI_IMPLEMENTATION:-}"
@@ -120,6 +121,13 @@ OPTIONS
     --os NAME                 Operating system (e.g. "Amazon Linux 2").
     --num-cores N             Total cores (MPI ranks) used.
     --num-nodes N             Number of instances/nodes used.
+    --node-uptimes S[,S...]   Each node's uptime in seconds when the timed phase
+                              started (or NODE_UPTIMES_SECONDS): one value per
+                              node, in the launcher's node order, separated by
+                              commas, spaces or newlines (e.g. 412.5,388.02 on
+                              two nodes). Recorded as node_uptimes_seconds, with
+                              the smallest as min_node_uptime_seconds. Not read
+                              on the node.
     --cores-per-node N        Cores per node (derived from the two above if omitted).
     --pinning TEXT            How the ranks were pinned (or PINNING; e.g.
                               flexible-cores, compact, mpi-default,
@@ -202,6 +210,7 @@ while [ $# -gt 0 ]; do
         --os)                   OPERATING_SYSTEM="$2"; shift 2;;
         --num-cores)            NUM_CORES="$2"; shift 2;;
         --num-nodes)            NUM_INSTANCES="$2"; shift 2;;
+        --node-uptimes)         NODE_UPTIMES_SECONDS="$2"; shift 2;;
         --cores-per-node)       CORES_PER_NODE="$2"; shift 2;;
         --pinning)              PINNING="$2"; shift 2;;
         --mpi)                  MPI_IMPLEMENTATION="$2"; shift 2;;
@@ -542,6 +551,40 @@ case "$_placement_given" in *" network_nodes_layer4 "*) ;; *) add_n "network_nod
 case "$_placement_given" in *" network_instances_found "*) ;; *) add_n "network_instances_found" "$NETWORK_INSTANCES";; esac
 add_n "num_cores"            "$NUM_CORES"
 add_n "num_instances"        "$NUM_INSTANCES"
+# Each node's uptime when the timed phase started: --node-uptimes or NODE_UPTIMES_SECONDS as given (commas, spaces
+# or newlines between the values), one non-negative number of seconds per node, in the launcher's node order; nothing
+# is read on the node. A value of another form, or not one value per node, leaves both fields out, with a WARN. A
+# --char or --metric of either name given by the caller (not empty) wins: the item holds each name once.
+_uptimes=() _uptime_words=() _uptimes_ok=1
+read -r -d '' -a _uptime_words <<< "${NODE_UPTIMES_SECONDS//,/ }"
+for _u in "${_uptime_words[@]:-}"; do
+    [ -n "$_u" ] || continue
+    if ( LC_ALL=C; [[ "$_u" =~ ^[0-9]+([.][0-9]+)?$ ]] ); then
+        _uptimes+=("$_u")
+    else
+        echo "WARN: node_uptimes_seconds: '${_u}' is not a number of seconds; left out, with min_node_uptime_seconds." >&2
+        _uptimes_ok=0; break
+    fi
+done
+if [ "$_uptimes_ok" -eq 1 ] && [ "${#_uptimes[@]}" -gt 0 ] \
+        && ! { ( LC_ALL=C; [[ "$NUM_INSTANCES" =~ ^[0-9]+$ ]] ) && [ "${#_uptimes[@]}" -eq "$((10#$NUM_INSTANCES))" ]; }; then
+    echo "WARN: node_uptimes_seconds: ${#_uptimes[@]} values for ${NUM_INSTANCES} nodes, not one per node; left out, with min_node_uptime_seconds." >&2
+    _uptimes_ok=0
+fi
+_uptime_given=" "
+for _pair in "${EXTRA_CHARS[@]:-}" "${EXTRA_METRICS[@]:-}"; do case "$_pair" in ?*=?*) _uptime_given+="${_pair%%=*} ";; esac; done
+if [ "$_uptimes_ok" -eq 1 ] && [ "${#_uptimes[@]}" -gt 0 ]; then
+    case "$_uptime_given" in
+        *" node_uptimes_seconds "*) ;;
+        *)  _uptimes_json=""
+            for _u in "${_uptimes[@]}"; do _uptimes_json+="${_uptimes_json:+, }{\"N\": \"${_u}\"}"; done
+            ITEM_LINES+=("    \"node_uptimes_seconds\": {\"L\": [${_uptimes_json}]}");;
+    esac
+    case "$_uptime_given" in
+        *" min_node_uptime_seconds "*) ;;
+        *)  add_n "min_node_uptime_seconds" "$(printf '%s\n' "${_uptimes[@]}" | awk 'NR == 1 || $1 + 0 < m + 0 { m = $1 } END { print m }')";;
+    esac
+fi
 add_n "cores_per_node"       "$CORES_PER_NODE"
 add_s "mpi_implementation"   "$MPI_IMPLEMENTATION"
 # The pinning the run used: --pinning or PINNING as given; nothing is read on the node. Only a pinning name counts
