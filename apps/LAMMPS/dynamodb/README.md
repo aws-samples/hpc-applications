@@ -64,6 +64,8 @@ Tracking benchmark results in DynamoDB makes it easy to:
 | `timesteps_per_sec` | N | Derived: `timesteps / loop_time_s` |
 | `atom_steps_per_sec` | N | Derived: `atoms * timesteps / loop_time_s` |
 | `wall_time_s` | N | Total mpirun wall time |
+| `concurrency_at_start` | N | Jobs running on the cluster when the timed phase started, this one included (`CONCURRENCY_AT_START`); left out when not given |
+| `concurrency_at_end` | N | The same when the timed phase ended (`CONCURRENCY_AT_END`) |
 | `workdir` | S | Run directory on FSx |
 
 ## Setup

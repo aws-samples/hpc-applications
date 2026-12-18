@@ -62,6 +62,8 @@ Tracking benchmark results in DynamoDB makes it easy to:
 | `ns_per_day` | N | GROMACS `Performance:` ns/day value |
 | `hour_per_ns` | N | GROMACS `Performance:` hour/ns value |
 | `wall_time_s` | N | GROMACS `Wall t (s):` value |
+| `concurrency_at_start` | N | Jobs running on the cluster when the timed phase started, this one included (`CONCURRENCY_AT_START`); left out when not given |
+| `concurrency_at_end` | N | The same when the timed phase ended (`CONCURRENCY_AT_END`) |
 | `workdir` | S | Run directory on FSx |
 | `gpu_count` | N | GPU runs only |
 | `cuda_version` | S | GPU runs only |

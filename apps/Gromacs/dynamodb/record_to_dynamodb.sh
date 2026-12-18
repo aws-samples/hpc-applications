@@ -139,6 +139,20 @@ if [ -n "${PINNING:-}" ]; then
     fi
 fi
 CONFIG="${SLURM_JOB_NUM_NODES}N-${NRANK_PER_NODE}rpn-${MODEL}"
+# The jobs running on the cluster when the timed phase started and when it ended, this one included, as the recorders
+# record them: CONCURRENCY_AT_START and CONCURRENCY_AT_END (optional; e.g. squeue -h -t RUNNING,COMPLETING | wc -l at
+# the solver's start and end) as given; nothing is read on the node. Only a whole number counts (tested in the C
+# locale): another value is left out with a WARN, and the other field kept.
+CONCURRENCY_FIELDS=""
+for _concurrency in "concurrency_at_start=${CONCURRENCY_AT_START:-}" "concurrency_at_end=${CONCURRENCY_AT_END:-}"; do
+    [ -n "${_concurrency#*=}" ] || continue
+    if ( LC_ALL=C; [[ "${_concurrency#*=}" =~ ^[0-9]+$ ]] ); then
+        printf -v _concurrency_line '    %-21s {"N": "%s"},' "\"${_concurrency%%=*}\":" "${_concurrency#*=}"
+        CONCURRENCY_FIELDS+="${CONCURRENCY_FIELDS:+$'\n'}${_concurrency_line}"
+    else
+        echo "WARN: ${_concurrency%%=*}: '${_concurrency#*=}' is not a whole number of jobs; left out." >&2
+    fi
+done
 DYNAMO_FILE="${WORKDIR}/dynamodb_record.json"
 # The placement group and the network nodes, as the recorders record them (two optional env vars). PLACEMENT_GROUP:
 # the placement group the instances ran in, else the instance metadata's placement/group-name (IMDSv2, each request
@@ -360,6 +374,7 @@ ${PLACEMENT_FIELDS}
     "ns_per_day":         {"N": "${NS_PER_DAY}"},
     "hour_per_ns":        {"N": "${HOUR_PER_NS}"},
     "wall_time_s":        {"N": "${WALL_TIME}"},
+${CONCURRENCY_FIELDS}
     "workdir":            {"S": "${WORKDIR}"}${GPU_FIELDS}
 }
 DYNEOF

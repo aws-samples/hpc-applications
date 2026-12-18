@@ -29,6 +29,21 @@ if [ -z "$libfabric_version" ] ; then
 fi
 
 execDate=$(date -Is)
+# The jobs running on the cluster when the timed phase started and when it ended, this one included, as the recorders
+# record them: CONCURRENCY_AT_START and CONCURRENCY_AT_END (optional; e.g. squeue -h -t RUNNING,COMPLETING | wc -l at
+# the solver's start and end) as given; nothing is read on the node. Only a whole number counts (tested in the C
+# locale): another value is left out with a WARN, and the other field kept.
+concurrency_fields=""
+for concurrency_pair in "concurrency_at_start=${CONCURRENCY_AT_START:-}" \
+        "concurrency_at_end=${CONCURRENCY_AT_END:-}"; do
+    [ -n "${concurrency_pair#*=}" ] || continue
+    if ( LC_ALL=C; [[ "${concurrency_pair#*=}" =~ ^[0-9]+$ ]] ); then
+        concurrency_line="    \"${concurrency_pair%%=*}\": {\"N\": \"${concurrency_pair#*=}\"},"
+        concurrency_fields+="${concurrency_fields:+$'\n'}${concurrency_line}"
+    else
+        echo "WARN: ${concurrency_pair%%=*}: '${concurrency_pair#*=}' is not a whole number of jobs; left out." >&2
+    fi
+done
 # The availability zone, from the instance metadata (IMDSv2), for the record's
 # aws_region. The script asks for its own token (in its own variable, so a
 # caller's TOKEN is left as it is): a TOKEN from the job may be missing, or
@@ -304,6 +319,7 @@ ${uptime_fields}
     "cores_x_node": {"N": "${cores_x_node}"},
 ${pinning_field}
     "HyperThread": {"S": "NO"},
+${concurrency_fields}
     "aws_region": {"S": "${region}"},
 ${placement_fields}
     "fluent_version": {"S": "${fluentversion}"},
