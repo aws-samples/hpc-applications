@@ -85,7 +85,7 @@ apps/<App>/dynamodb/record-benchmark.sh --help
 | `--source LABEL` | Your org/handle (default `Community`). Becomes the table suffix `External_<LABEL>_<App>` and the row's provenance. Letters/digits only. |
 | `--table NAME` | Override the destination table name entirely. |
 | `--region REGION` | AWS region of the table (default `us-east-1`). |
-| `--id ID` | Record id (the table key). Auto-generated if omitted. |
+| `--id ID` | Record id (the table key). Auto-generated if omitted. A row is written once: to replay a run that has a row, give its record id here (the table then refuses the put) or use `--no-put`. |
 
 **Core run configuration** — auto-detected on SLURM/EC2 when omitted:
 | Flag | Meaning |
@@ -335,8 +335,14 @@ templating jobs: `SOURCE`, `DYNAMODB_REGION`, `INSTANCE_TYPE`,
 ## Notes
 
 - No `--source`? Rows default to `External_Community_<App>`.
-- Each row gets a unique `record_id`, so re-running never destructively
-  overwrites earlier contributions.
+- Each row is written once: the recorder's put is conditional on its
+  `record_id` (`attribute_not_exists(record_id)`), so it never overwrites a row.
+  When the table already holds that `record_id`, nothing is written: by default
+  the recorder prints a `NOTE:` that says so, keeps the JSON and exits 0; with
+  `--put` it prints an `ERROR:` and exits 1. A generated `record_id` holds the
+  second it was made, so a run recorded again without `--id` is stored as a
+  second row: to replay a run that already has a row, use `--no-put`, or give
+  its recorded `--id`, which the table then refuses.
 - A few apps (e.g. GROMACS) also carry a separate internal
   `record_to_dynamodb.sh` in the same folder — that is the dataset owner's own
   path into the app's primary table, **not** the contribution path. Use
