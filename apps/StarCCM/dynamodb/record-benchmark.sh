@@ -180,6 +180,11 @@ OPTIONS
                               CONCURRENCY_AT_END): a whole number. Not read on
                               the node.
     --mesh-cells-million X    Mesh size in millions of cells.
+                              Without it, the cell count of the -benchmark
+                              report that BENCHMARK_XML names (its
+                              TotalNumberOfCells) / 10^6. That count is also
+                              recorded as mesh_cells, whether or not a size is
+                              given.
     --turbulence-model M      e.g. k-omega-sst, k-epsilon.
     --solver-type T           segregated | coupled; steady | transient.
     --analysis-type T         steady | transient | RANS | ...
@@ -628,6 +633,24 @@ if [ -z "$TIME_TO_SOLUTION" ]; then
         TIME_TO_SOLUTION="$(printf '%s\n' "$_ccmln" | grep -oE '[0-9]+(\.[0-9]+)?' | tail -1)"
     fi
 fi
+# The mesh's cell count, from the -benchmark report that BENCHMARK_XML names: its <TotalNumberOfCells>, a positive
+# whole number, recorded as mesh_cells (below) and, when no mesh size was given (--mesh-cells-million or
+# MESH_CELLS_MILLION), as mesh_cells_million, the count / 10^6 (to six decimals). A report that cannot be read, or that
+# holds no count of that form, gives neither. awk reads it in the C locale as one line, each line's carriage return
+# taken off.
+_cells=""
+if [ -n "${BENCHMARK_XML:-}" ] && [ -f "$BENCHMARK_XML" ] && [ -r "$BENCHMARK_XML" ]; then
+    _cells="$(LC_ALL=C awk '{ sub(/\r$/, ""); s = s " " $0 }
+        END {
+            if (!match(s, /<TotalNumberOfCells[ >][^<]*<\/TotalNumberOfCells>/)) exit
+            v = substr(s, RSTART, RLENGTH); sub(/^<[^>]*>/, "", v); sub(/<.*$/, "", v); gsub(/^[ \t]+|[ \t]+$/, "", v)
+            if (v ~ /^[1-9][0-9]*$/) print v
+        }' "$BENCHMARK_XML" 2>/dev/null)"
+fi
+if [ -n "$_cells" ] && [ -z "$MESH_CELLS_MILLION" ]; then
+    MESH_CELLS_MILLION="$(LC_ALL=C awk -v c="$_cells" 'BEGIN { v = sprintf("%.6f", c / 1000000); sub(/0+$/, "", v)
+        sub(/[.]$/, "", v); print v }')"
+fi
 
 # --- Normalize source + table ------------------------------------------------
 SOURCE="$(printf '%s' "$SOURCE" | tr -cd '[:alnum:]')"
@@ -828,6 +851,11 @@ esac
 add_s "analysis_type"        "$ANALYSIS_TYPE"
 add_s "turbulence_model"     "$TURBULENCE_MODEL"
 add_s "solver_type"          "$SOLVER_TYPE"
+# The report's cell count (read above), unless a --char or --metric mesh_cells given by the caller (not empty) wins:
+# the item holds the name once.
+_cells_given=" "
+for _pair in "${EXTRA_CHARS[@]:-}" "${EXTRA_METRICS[@]:-}"; do case "$_pair" in ?*=?*) _cells_given+="${_pair%%=*} ";; esac; done
+case "$_cells_given" in *" mesh_cells "*) ;; *) add_n "mesh_cells" "$_cells";; esac
 add_n "mesh_cells_million"   "$MESH_CELLS_MILLION"
 for pair in "${EXTRA_CHARS[@]:-}"; do [ -n "$pair" ] && add_kv add_char "$pair"; done
 # Application-specific setting (STAR-CCM+ version is an ingested extra attribute)
