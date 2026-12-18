@@ -254,6 +254,12 @@ OPTIONS
                               every mode.
     --out DIR                 Directory for the saved JSON (default: current dir).
     -h, --help                Show this help.
+  The record is checked for the Power-on-Demand key before it is printed or
+  written: when LM_PROJECT, PODLIC or PODKEY holds a value of 8 characters or
+  more and the record holds that value, its JSON-escaped form, a base64 form
+  of it or the base64 of LM_PROJECT=<value>, the recorder prints an ERROR
+  (never the value) and exits 1, with no JSON, in every mode. With such a
+  value and no base64 command, it stops the same way.
 EOF
 }
 
@@ -872,6 +878,52 @@ for i in "${!ITEM_LINES[@]}"; do
     ITEM_JSON+=$'\n'
 done
 ITEM_JSON+="}"
+# The Power-on-Demand key never goes into the record, which may be attached to a public issue: the launchers give
+# STAR-CCM+ the key in LM_PROJECT, set from PODKEY, which they take from PODLIC, -l or Parameter Store. For each of the
+# three whose value has 8 characters or more (LM_PROJECT can also hold a short FlexNet project name; a PoD key is
+# longer), the item must not hold the value, its JSON-escaped form, its base64 at any of the three byte alignments (the
+# part that does not depend on the bytes around it, kept when it has 8 characters or more) or the base64 of
+# LM_PROJECT=<value> without its padding, as STAR-CCM+'s -xencoded-env forwards the environment. Else nothing is
+# recorded, in every mode, and the value is never printed. With such a value and no base64 command, the base64 forms
+# cannot be checked, and the recorder stops the same way. xtrace is off while the check runs, so bash -x prints no key.
+case "$-" in *x*) _pod_xtrace=1; set +x;; *) _pod_xtrace="";; esac
+for _pod_var in LM_PROJECT PODLIC PODKEY; do
+    _pod_key="${!_pod_var:-}"
+    [ "${#_pod_key}" -ge 8 ] || continue
+    _pod_forms=("$_pod_key" "$(json_escape "$_pod_key")")
+    if command -v base64 >/dev/null 2>&1; then
+        _pod_bytes="$(printf '%s' "$_pod_key" | wc -c)"
+        for _pod_off in 0 1 2; do
+            case "$_pod_off" in
+                0) _pod_enc="$(printf '%s' "$_pod_key" | base64 | tr -d '\n')";;
+                1) _pod_enc="$(printf '\0%s' "$_pod_key" | base64 | tr -d '\n')";;
+                2) _pod_enc="$(printf '\0\0%s' "$_pod_key" | base64 | tr -d '\n')";;
+            esac
+            _pod_start=0
+            [ "$_pod_off" -eq 0 ] || _pod_start=4
+            _pod_end=$(( 4 * ((_pod_off + _pod_bytes) / 3) ))
+            if [ $(( _pod_end - _pod_start )) -ge 8 ]; then
+                _pod_forms+=("${_pod_enc:_pod_start:_pod_end-_pod_start}")
+            fi
+        done
+        _pod_enc="$(printf 'LM_PROJECT=%s' "$_pod_key" | base64 | tr -d '\n')"
+        _pod_forms+=("${_pod_enc%%=*}")
+    fi
+    for _pod_form in "${_pod_forms[@]}"; do
+        case "$ITEM_JSON" in
+            *"$_pod_form"*)
+                echo "ERROR: the record holds the value of ${_pod_var} (the PoD key) or a base64 form of it;" \
+                     "nothing recorded." >&2
+                exit 1;;
+        esac
+    done
+    if ! command -v base64 >/dev/null 2>&1; then
+        echo "ERROR: ${_pod_var} holds a value and there is no base64 command to check the record for its base64" \
+             "forms; nothing recorded." >&2
+        exit 1
+    fi
+done
+[ -z "$_pod_xtrace" ] || set -x
 
 # --- Output ------------------------------------------------------------------
 if [ "$DRY_RUN" -eq 1 ]; then
