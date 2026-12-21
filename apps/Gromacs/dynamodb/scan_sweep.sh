@@ -108,7 +108,7 @@ for it in rows:
     except ValueError:
         continue
     groups.setdefault((inst, int(nodes), model), []).append(nspd_f)
-print(f"{\"instance\":<20}{\"nodes\":>6}{\"model\":>14}{\"ns_per_day_replicates\":>34}{\"mean_ns_per_day\":>20}")
+print("{:<20}{:>6}{:>14}{:>34}{:>20}".format("instance", "nodes", "model", "ns_per_day_replicates", "mean_ns_per_day"))
 for (inst, nodes, model), reps in sorted(groups.items()):
     reps_sorted = sorted(reps)
     mean = statistics.mean(reps_sorted) if reps_sorted else 0.0
