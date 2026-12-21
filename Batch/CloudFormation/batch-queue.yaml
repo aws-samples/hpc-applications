@@ -1,0 +1,95 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: HPC-Application-Best-Practice (AWS Batch) - one more compute environment and job queue
+Metadata:
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      - Label:
+          default: ''
+        Parameters:
+          - EnvironmentStack
+          - InstanceType
+          - MaxvCpus
+    ParameterLabels:
+      EnvironmentStack:
+        default: 'AWS Batch stack:'
+      InstanceType:
+        default: 'Instance type:'
+      MaxvCpus:
+        default: 'Maximum vCPUs:'
+Parameters:
+  EnvironmentStack:
+    Description: The name of a stack made from us-east-2.batch.yaml or eu-north-1.batch.yaml, in this Region. The
+      queue uses its subnets, security group, instance profile, and launch template at the version that stack's
+      own compute environments use.
+    Type: String
+    AllowedPattern: ^[A-Za-z][A-Za-z0-9-]{0,127}$
+  InstanceType:
+    Description: The one instance type of the compute environment, for example c8a.4xlarge. The job queue is named
+      <EnvironmentStack>-<type with the dot replaced by a hyphen>, for example hpc-batch-c8a-4xlarge.
+    Type: String
+    AllowedPattern: ^[a-z][a-z0-9-]*\.[a-z0-9]+$
+  MaxvCpus:
+    Description: The largest number of vCPUs that the compute environment runs at one time, a multiple of the
+      instance type's vCPUs (for example 48 for three 16-vCPU instances). It scales to 0 instances when its queue has
+      no job.
+    Type: Number
+    MinValue: 1
+    Default: 48
+Resources:
+  ComputeEnvironment:
+    Type: AWS::Batch::ComputeEnvironment
+    Properties:
+      ComputeEnvironmentName: !Join
+        - '-'
+        - - !Ref EnvironmentStack
+          - !Join ['-', !Split ['.', !Ref InstanceType]]
+      Type: MANAGED
+      State: ENABLED
+      ComputeResources:
+        Type: EC2
+        AllocationStrategy: BEST_FIT_PROGRESSIVE
+        InstanceTypes:
+          - !Ref InstanceType
+        MinvCpus: 0
+        MaxvCpus: !Ref MaxvCpus
+        InstanceRole: !ImportValue
+          Fn::Sub: '${EnvironmentStack}-InstanceProfileArn'
+        LaunchTemplate:
+          LaunchTemplateId: !ImportValue
+            Fn::Sub: '${EnvironmentStack}-LaunchTemplateId'
+          # The version of the built-in compute environments, never the template's $Default
+          Version: !ImportValue
+            Fn::Sub: '${EnvironmentStack}-LaunchTemplateVersion'
+        Ec2Configuration:
+          - ImageType: ECS_AL2023
+        Subnets: !Split
+          - ','
+          - !ImportValue
+            Fn::Sub: '${EnvironmentStack}-Subnets'
+        SecurityGroupIds:
+          - !ImportValue
+            Fn::Sub: '${EnvironmentStack}-SecurityGroup'
+        Tags:
+          Name: !Join
+            - '-'
+            - - batch
+              - !Join ['-', !Split ['.', !Ref InstanceType]]
+              - !Ref EnvironmentStack
+
+  Queue:
+    Type: AWS::Batch::JobQueue
+    Properties:
+      JobQueueName: !Join
+        - '-'
+        - - !Ref EnvironmentStack
+          - !Join ['-', !Split ['.', !Ref InstanceType]]
+      Priority: 1
+      State: ENABLED
+      ComputeEnvironmentOrder:
+        - Order: 1
+          ComputeEnvironment: !Ref ComputeEnvironment
+
+Outputs:
+  JobQueue:
+    Description: The job queue
+    Value: !Ref Queue
