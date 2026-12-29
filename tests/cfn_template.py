@@ -37,7 +37,11 @@ _Loader.add_multi_constructor("!", _intrinsic)
 
 
 def load(path: Path) -> dict:
-    return yaml.load(Path(path).read_text(), Loader=_Loader)
+    loader = _Loader(Path(path).read_text())  # _Loader is a SafeLoader subclass
+    try:
+        return loader.get_single_data()
+    finally:
+        loader.dispose()
 
 
 def templates() -> list[Path]:
