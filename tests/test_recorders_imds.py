@@ -145,11 +145,12 @@ def test_no_answer_and_an_http_error_count_as_none(app, tmp_path, host_tools):
 
 @pytest.mark.parametrize("app", APPS)
 def test_every_request_has_a_time_limit_and_fails_on_an_http_error(app, tmp_path, host_tools):
-    """Both requests, the token's and the instance type's, carry -f, --connect-timeout and a --max-time of at most
-    5 seconds."""
+    """The instance type's two requests, the token's and its own, come first, and the instance type is asked once.
+    They, and every other request a recorder makes (the Region's: tests/test_recorders_region.py), carry -f,
+    --connect-timeout and a --max-time of at most 5 seconds."""
     _, requests = run_recorder(app, tmp_path, host_tools, "hpc7a.96xlarge")
-    assert len(requests) == 2, requests
     assert "latest/api/token" in requests[0] and "meta-data/instance-type" in requests[1], requests
+    assert sum("meta-data/instance-type" in request for request in requests) == 1, requests
     for request in requests:
         words = request.split()
         assert any(w == "--fail" or re.fullmatch(r"-[a-zA-Z]*f[a-zA-Z]*", w) for w in words), request
@@ -166,20 +167,25 @@ def test_a_type_name_with_an_i_reads_in_a_turkish_locale(app, tmp_path, host_too
     assert_recorded(proc, "c8i.96xlarge")
 
 
+def asked_for_the_type(requests: list[str]) -> bool:
+    """Whether the recorder asked the instance metadata for the instance type."""
+    return any("meta-data/instance-type" in request for request in requests)
+
+
 @pytest.mark.parametrize("app", APPS)
 def test_a_given_instance_type_is_used_as_given(app, tmp_path, host_tools):
     """--instance-type, or INSTANCE_TYPE, is the record's instance type as given, and the instance metadata is not
-    asked: the test of the metadata's answer is not applied to it."""
+    asked for it: the test of the metadata's answer is not applied to it."""
     proc, requests = run_recorder(app, tmp_path / "flag", host_tools, "hpc8a.96xlarge", 0,
                                   "--instance-type", "hpc7a.96xlarge")
     assert_recorded(proc, "hpc7a.96xlarge")
-    assert requests == [], requests
+    assert not asked_for_the_type(requests), requests
     proc, requests = run_recorder(app, tmp_path / "variable", host_tools, "hpc8a.96xlarge",
                                   env_extra={"INSTANCE_TYPE": "hpc7a.96xlarge"})
     assert_recorded(proc, "hpc7a.96xlarge")
-    assert requests == [], requests
+    assert not asked_for_the_type(requests), requests
     proc, requests = run_recorder(app, tmp_path / "custom", host_tools, "hpc8a.96xlarge", 0,
                                   "--instance-type", "Custom-Node")
     assert proc.returncode == 0, proc.stderr
     assert '"instance_type": {"S": "Custom-Node"}' in proc.stdout, proc.stdout
-    assert requests == [], requests
+    assert not asked_for_the_type(requests), requests

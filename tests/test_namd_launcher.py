@@ -100,7 +100,7 @@ UTILITIES = "https://www.ks.uiuc.edu/Research/namd/utilities/"
 BENCHMARKS = "https://www.ks.uiuc.edu/Research/namd/benchmarks/systems/"
 # Host commands the script must not find: the stubs stand in for some of them, and it runs none of the others.
 HIDDEN = frozenset({"curl", "srun", "sbatch", "scontrol", "squeue", "sinfo", "mpirun", "mpiexec", "module", "lscpu",
-                    "nproc", "fi_info", "namd3", "ssh", "aws", "sudo", "loginctl"})
+                    "nproc", "fi_info", "namd3", "ssh", "aws", "sudo", "loginctl", "nvcc"})
 
 # Each deck: its tarball's name, its top directory, its config, and the lines of its config (keywords as in the
 # decks on the NAMD utilities page, values synthetic).
@@ -1689,13 +1689,17 @@ def dynamo_item(text: str) -> dict:
 
 def test_the_contribution_recorder_records_the_run_in_a_dry_run(tmp_path, host_tools):
     """The repository's recorder, in --dry-run as the real-node checks run it: the launcher's values and namd.out's,
-    each attribute once, no WARN, no file and no AWS."""
+    each attribute once, no WARN, no file and no AWS. The kernel release is given, and the node's files are read under
+    an empty directory, so the record does not depend on the host."""
     wrapper = tmp_path / "record-dryrun.sh"
     recorder_script = REPO / "apps" / "NAMD" / "dynamodb" / "record-benchmark.sh"
     wrapper.write_text(f'#!/bin/bash\nexec bash "{recorder_script}" --dry-run "$@"\n')
     wrapper.chmod(0o755)
+    sysroot = tmp_path / "sysroot"
+    sysroot.mkdir()
     job = run(tmp_path, host_tools, env={"DYNAMODB_RECORDER": str(wrapper), "STUB_TILES": "ENABLED",
-                                         "SOURCE": "TestOrg", "OPERATING_SYSTEM": "Synthetic OS 1"})
+                                         "SOURCE": "TestOrg", "OPERATING_SYSTEM": "Synthetic OS 1",
+                                         "KERNEL": "6.1.0-synthetic", "RECORDER_SYSROOT": str(sysroot)})
     started(job)
     table = " would write to table 'External_TestOrg_Namd' (region us-east-1); no file, no AWS."
     assert any(line.startswith("# DRY RUN") and line.endswith(table) for line in job.out), job.out
@@ -1704,9 +1708,11 @@ def test_the_contribution_recorder_records_the_run_in_a_dry_run(tmp_path, host_t
     assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", item.pop("recorded_at"))
     assert item == {
         "application": "namd", "benchmark_case": "ApoA1", "instance_type": "hpc8a.96xlarge",
-        "operating_system": "Synthetic OS 1", "num_cores": "192", "num_instances": "1", "cores_per_node": "192",
-        "mpi_implementation": "openmpi", "libraries": ["mpi:openmpi", "mpi-version:4.1.7", "efa:122.0", "namd:3.0.2"],
-        "time_to_solution_seconds": "12.500000", "ns_per_day": "4", "days_per_ns": "0.25", "nsteps": "1000",
+        "operating_system": "Synthetic OS 1", "kernel": "6.1.0-synthetic", "num_cores": "192", "num_instances": "1",
+        "cores_per_node": "192", "mpi_implementation": "openmpi",
+        "libraries": ["mpi:openmpi", "mpi-version:4.1.7", "efa:122.0", "namd:3.0.2"],
+        "time_to_solution_seconds": "21600", "wallclock_seconds": "12.500000", "ns_per_day": "4",
+        "days_per_ns": "0.25", "nsteps": "1000",
         "timestep_fs": "1", "discipline": "MD", "atoms_million": "0.123456", "namd_version": "3.0.2",
         "namd_platform": "Linux-x86_64-MPI-smp", "provenance_origin": "external", "provenance_source_id": "TestOrg",
         "procs_per_node": "1", "pes_per_proc": "191", "avx512_tiles": "on", "target_cpu": "hpc8a", "isa": "avx512"}

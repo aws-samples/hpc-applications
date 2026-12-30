@@ -16,6 +16,8 @@ set -uo pipefail
 recorder_args() { sed -n 's/.* ARGS: //p' "${RECLOG}" | tail -1; }
 # the PME tuning the last mdrun ran with
 pme_ran() { if [[ " $(mdrun_args) " == *" -notunepme "* ]]; then echo off; else echo on; fi; }
+# The recorder stores pme_tuning as true or false.
+pme_bool() { if [ "$(pme_ran)" = on ]; then echo true; else echo false; fi; }
 
 # The real contribution recorder in --dry-run: it prints the record and touches
 # neither a file nor AWS.
@@ -47,7 +49,7 @@ for arch in x86 Arm; do
 
     : > "${DRYRUN_OUT}"
     run_launcher "${arch}" CONTRIB_RECORDER="${STUBS}/bin/recorder-dryrun.sh" SLURM_NTASKS=192 MODEL=benchPEP-h
-    for field in '"nsteps": {"N": "5000"}' "\"pme_tuning\": {\"S\": \"$(pme_ran)\"}" \
+    for field in '"nsteps": {"N": "5000"}' "\"pme_tuning\": {\"BOOL\": $(pme_bool)}" \
             '"threads_per_rank": {"N": "1"}'; do
         grep -qF "${field}" "${DRYRUN_OUT}" && ok "the recorder's dry-run record holds ${field}" \
             || bad "dry-run record" "${field}" "$(grep -E 'DRY RUN|ERROR' "${DRYRUN_OUT}" | head -2 | tr '\n' '|')"

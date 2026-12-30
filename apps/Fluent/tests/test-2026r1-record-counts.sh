@@ -70,7 +70,7 @@ args_are "no \"Number of Iterations\" line: the warm-up count only" --char warmu
 run_2026r1 real-recorder BENCHMARK_NAME=landing_gear_15m STUB_TRANSCRIPT="${FIX}/transient-25-time-steps.trn" \
     DYNAMODB_RECORDER="${WORK}/bin/real-recorder"
 item="$(sed -n '/^{/,$p' "${STATE}/recorder.json" 2>/dev/null)"
-for want in '"warmup_iterations": {"S": "10"}' '"timed_iterations": {"S": "250"}' '"num_iterations": {"N": "25"}' \
+for want in '"warmup_iterations": {"N": "10"}' '"timed_iterations": {"N": "250"}' '"num_iterations": {"N": "25"}' \
             '"benchmark_case": {"S": "landing_gear_15m"}' '"num_cells_million": {"N": "15"}' \
             '"miups": {"N": "23.45"}'; do
     grep -qF -- "${want}" <<< "${item}" && ok "the item would store ${want}" \

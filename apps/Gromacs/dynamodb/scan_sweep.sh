@@ -1,5 +1,5 @@
 #!/bin/bash
-# Pull means of a Phase 1 scaling sweep from the Gromacs_Benchmarks table.
+# Pull means of a scaling sweep from the Gromacs_Benchmarks table.
 # Mirrors the manual-scan pattern used for the LAMMPS charts: one list of
 # per-replicate ns/day values per cell.
 #
@@ -11,7 +11,7 @@
 # Output (default): one row per (instance, nodes, model) cell with the
 # per-replicate ns/day list and the mean. The chart generators in
 # Doc/img/Gromacs/ take relative values: each cell's median over the median
-# of the sweep's reference cell (see the SCALING_SWEEP.md hand-offs).
+# of the sweep's reference cell (see the SCALING_SWEEP.md runbooks).
 #
 #   instance        nodes  model         ns_per_day_replicates           mean_ns_per_day
 #   hpc8a.96xlarge  1      benchMEM      [100.000, 100.000, 100.000]     100.000
@@ -48,7 +48,8 @@ while (( $# > 0 )); do
             REGION="$1"
             ;;
         -h|--help)
-            sed -n '2,30p' "$0"
+            # The header comment: line 2 up to the first line that is not a comment.
+            awk 'NR == 1 { next } !/^#/ { exit } { print }' "$0"
             exit 0
             ;;
         *)
@@ -107,7 +108,7 @@ for it in rows:
     except ValueError:
         continue
     groups.setdefault((inst, int(nodes), model), []).append(nspd_f)
-print(f"{\"instance\":<20}{\"nodes\":>6}{\"model\":>14}{\"ns_per_day_replicates\":>34}{\"mean_ns_per_day\":>20}")
+print("{:<20}{:>6}{:>14}{:>34}{:>20}".format("instance", "nodes", "model", "ns_per_day_replicates", "mean_ns_per_day"))
 for (inst, nodes, model), reps in sorted(groups.items()):
     reps_sorted = sorted(reps)
     mean = statistics.mean(reps_sorted) if reps_sorted else 0.0

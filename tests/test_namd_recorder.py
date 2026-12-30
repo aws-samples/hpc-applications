@@ -2,9 +2,10 @@
 
 These tests pin:
 - what it reads from namd.out in --run-dir (or else from another *.out or *.log file with a "Benchmark time:" line):
-  the last Benchmark time line's days/ns, and ns/day = 1 / (days/ns) to six significant digits; NAMD's WallClock:
-  time as time_to_solution_seconds; the "Info: <N> ATOMS" line as atoms_million, and not the lines that count the
-  atoms of a patch or a group; NAMD's version and platform; the number of steps (the sum of the "TCL: Running for
+  the last Benchmark time line's days/ns, and ns/day = 1 / (days/ns) to six significant digits; the time,
+  time_to_solution_seconds, as 86,400 x days/ns, and NAMD's WallClock: time as wallclock_seconds; the "Info: <N>
+  ATOMS" line as atoms_million, and not the lines that count the atoms of a patch or a group; NAMD's version and
+  platform; the number of steps (the sum of the "TCL: Running for
   <N> steps" lines when the config runs NAMD through run or minimize commands, else "Info: NUMBER OF STEPS") and the
   time step;
 - that a value given by flag or in the environment wins over namd.out's, and that --days-per-ns gives ns/day;
@@ -69,9 +70,9 @@ NAMD_OUT = [
     "WallClock: 321.250000  CPUTime: 300.000000  Memory: 500.000000 MB",
 ]
 # What the recorder reads from NAMD_OUT.
-FROM_NAMD_OUT = {"days_per_ns": "0.625", "ns_per_day": "1.6", "time_to_solution_seconds": "321.250000",
-                 "atoms_million": "0.456789", "namd_version": "9.8.7", "namd_platform": "Linux-AVX512-MPI-smp",
-                 "nsteps": "3000", "timestep_fs": "2"}
+FROM_NAMD_OUT = {"days_per_ns": "0.625", "ns_per_day": "1.6", "time_to_solution_seconds": "54000",
+                 "wallclock_seconds": "321.250000", "atoms_million": "0.456789", "namd_version": "9.8.7",
+                 "namd_platform": "Linux-AVX512-MPI-smp", "nsteps": "3000", "timestep_fs": "2"}
 
 
 @pytest.fixture(scope="session")
@@ -188,18 +189,19 @@ def test_a_given_value_wins_over_namd_out(tmp_path, host_tools):
     """Flags and the environment's values are recorded as given; namd.out gives the rest."""
     rec = item(record(tmp_path / "flags", host_tools, "--days-per-ns", "0.5", "--time-to-solution", "99",
                       "--atoms-million", "2", "--version", "1.2.3"))
-    assert {k: rec[k] for k in ("days_per_ns", "ns_per_day", "time_to_solution_seconds", "atoms_million",
-                                "namd_version", "nsteps", "timestep_fs", "namd_platform")} == {
-        "days_per_ns": "0.5", "ns_per_day": "2", "time_to_solution_seconds": "99", "atoms_million": "2",
-        "namd_version": "1.2.3", "nsteps": "3000", "timestep_fs": "2", "namd_platform": "Linux-AVX512-MPI-smp"}
+    assert {k: rec[k] for k in ("days_per_ns", "ns_per_day", "time_to_solution_seconds", "wallclock_seconds",
+                                "atoms_million", "namd_version", "nsteps", "timestep_fs", "namd_platform")} == {
+        "days_per_ns": "0.5", "ns_per_day": "2", "time_to_solution_seconds": "43200", "wallclock_seconds": "99",
+        "atoms_million": "2", "namd_version": "1.2.3", "nsteps": "3000", "timestep_fs": "2",
+        "namd_platform": "Linux-AVX512-MPI-smp"}
     assert rec["libraries"] == ["mpi:openmpi", "namd:1.2.3"]
     env = {"DAYS_PER_NS": "0.4", "TIME_TO_SOLUTION": "88", "ATOMS_MILLION": "3", "NAMD_VERSION": "4.5.6",
            "BENCHMARK_CASE": "ApoA1"}
     rec = item(record(tmp_path / "env", host_tools, env=env))
-    assert {k: rec[k] for k in ("days_per_ns", "ns_per_day", "time_to_solution_seconds", "atoms_million",
-                                "namd_version", "benchmark_case")} == {
-        "days_per_ns": "0.4", "ns_per_day": "2.5", "time_to_solution_seconds": "88", "atoms_million": "3",
-        "namd_version": "4.5.6", "benchmark_case": "ApoA1"}
+    assert {k: rec[k] for k in ("days_per_ns", "ns_per_day", "time_to_solution_seconds", "wallclock_seconds",
+                                "atoms_million", "namd_version", "benchmark_case")} == {
+        "days_per_ns": "0.4", "ns_per_day": "2.5", "time_to_solution_seconds": "34560", "wallclock_seconds": "88",
+        "atoms_million": "3", "namd_version": "4.5.6", "benchmark_case": "ApoA1"}
     rec = item(record(tmp_path / "rate", host_tools, "--ns-per-day", "7.25"))
     assert (rec["days_per_ns"], rec["ns_per_day"]) == ("0.625", "7.25")
 
@@ -207,11 +209,12 @@ def test_a_given_value_wins_over_namd_out(tmp_path, host_tools):
 def test_with_no_namd_out_the_results_are_left_out_with_notes(tmp_path, host_tools):
     proc = record(tmp_path, host_tools, files={})
     rec = item(proc)
-    for name in ("days_per_ns", "ns_per_day", "time_to_solution_seconds", "atoms_million", "nsteps", "timestep_fs",
-                 "namd_version", "namd_platform", "benchmark_case"):
+    for name in ("days_per_ns", "ns_per_day", "time_to_solution_seconds", "wallclock_seconds", "atoms_million",
+                 "nsteps", "timestep_fs", "namd_version", "namd_platform", "benchmark_case"):
         assert name not in rec, name
     for note in ("NOTE: no --case given; the case/dataset name strongly improves model accuracy.",
-                 "NOTE: no --time-to-solution given; this is the model's primary target metric.",
+                 "NOTE: time_to_solution_seconds not recorded: no days/ns above 0 given or in namd.out (the time is"
+                 " 86,400 x days/ns).",
                  "NOTE: no --ns-per-day or --days-per-ns given, and no namd.out gives a days/ns.",
                  "NOTE: no --atoms-million given; system size is a key driver of runtime."):
         assert note in proc.stderr.splitlines(), proc.stderr

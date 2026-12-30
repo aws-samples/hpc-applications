@@ -30,26 +30,42 @@ Tracking benchmark results in DynamoDB makes it easy to:
 | `model` | S | `lj` / `rhodo` / `eam` |
 | `scale` | N | Lattice replication factor |
 | `nodes` | N | Node count |
+| `node_uptimes_seconds` | L | Each node's uptime in seconds when the timed phase started, in the launcher's node order (`NODE_UPTIMES_SECONDS`, one value per node); left out when not given |
+| `min_node_uptime_seconds` | N | The smallest of those uptimes |
 | `ranks_total` | N | Total MPI ranks |
 | `ranks_per_node` | N | MPI ranks per node |
 | `threads_per_rank` | N | OpenMP threads per rank |
+| `pinning` | S | How the ranks were pinned (`PINNING`, e.g. `flexible-cores` or `mpi-default`); left out when not given |
 | `instance_type` | S | EC2 instance type from IMDSv2 |
 | `cluster_name` | S | `SLURM_CLUSTER_NAME` |
 | `lammps_tag` | S | LAMMPS git tag built from |
 | `mpi_stack` | S | `openmpi-4` or `openmpi-5` |
-| `mpi_version` | S | `mpirun --version` output |
+| `mpi_version` | S | `MPI_VERSION` when the job gives it, else the version of the Open MPI that `mpi_stack` names (`mpirun --version`); left out when the `mpirun` on the PATH is not that Open MPI |
 | `libfabric_version` | S | `fi_info --version` output |
 | `efa_version` | S | EFA libfabric provider version |
+| `fabric` | S | The fabric the MPI used between the nodes (`FABRIC`, e.g. `efa`, `tcp`, or `shm` on one node); left out when not given |
+| `efa_bytes_sent` | N | Bytes the EFA devices sent during the run, summed over the nodes (`EFA_BYTES_SENT`); left out when not given |
 | `kernel` | S | `uname -r` |
+| `thp_enabled` | S | Transparent huge pages during the run: `always`, `madvise` or `never` (`THP_ENABLED`, or the node's `/sys/kernel/mm/transparent_hugepage/enabled`); left out when neither gives one |
 | `os` | S | `/etc/os-release` PRETTY_NAME |
-| `pc_version` | S | ParallelCluster cookbook version |
+| `cluster_platform` | S | `ParallelCluster` or `PCS` (`CLUSTER_PLATFORM`, or read on the node); left out when neither is found |
+| `pc_version` | S | ParallelCluster's version, or the AWS PCS agent's; left out when neither is found |
+| `efa_installer_version` | S | The EFA installer's version (`EFA_INSTALLER_VERSION`, or `/opt/amazon/efa_installed_packages`); left out when not found |
 | `region` | S | AWS region from IMDSv2 |
+| `placement_group` | S | The placement group the instances ran in (`PLACEMENT_GROUP`, or the instance metadata's `placement/group-name`); left out when there is none |
+| `network_nodes_layer1` | N | Distinct network nodes at layer 1, the top of the network, above the instances in `INSTANCE_IDS` (EC2's `DescribeInstanceTopology`); left out without `INSTANCE_IDS`, or when the call fails (a NOTE says why) |
+| `network_nodes_layer2` | N | The same at layer 2 |
+| `network_nodes_layer3` | N | The same at layer 3 |
+| `network_nodes_layer4` | N | The same at layer 4, when every instance's topology has four layers |
+| `network_instances_found` | N | The instances `DescribeInstanceTopology` described |
 | `atoms` | N | Atoms in the simulation |
 | `timesteps` | N | Timesteps actually run (from LAMMPS log) |
 | `loop_time_s` | N | LAMMPS Loop time in seconds |
 | `timesteps_per_sec` | N | Derived: `timesteps / loop_time_s` |
 | `atom_steps_per_sec` | N | Derived: `atoms * timesteps / loop_time_s` |
 | `wall_time_s` | N | Total mpirun wall time |
+| `concurrency_at_start` | N | Jobs running on the cluster when the timed phase started, this one included (`CONCURRENCY_AT_START`); left out when not given |
+| `concurrency_at_end` | N | The same when the timed phase ended (`CONCURRENCY_AT_END`) |
 | `workdir` | S | Run directory on FSx |
 
 ## Setup
@@ -85,6 +101,8 @@ Attach the following inline policy to the role used by your compute nodes (e.g. 
     ]
 }
 ```
+
+To record the network nodes of the instances a job lists in `INSTANCE_IDS` (`network_nodes_layer1` to `network_nodes_layer4` and `network_instances_found`), also allow `ec2:DescribeInstanceTopology` on `"Resource": "*"`. Without it the row is recorded without them, and a NOTE names the missing permission.
 
 ### 3. Place this script under `/fsx/lammps/scripts/dynamodb/` (or anywhere on shared storage) and uncomment the call site
 

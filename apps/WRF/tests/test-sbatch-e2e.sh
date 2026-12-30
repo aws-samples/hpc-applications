@@ -398,8 +398,8 @@ for s in "${SCRIPTS[@]}"; do
     run_script "${s}" "${FIX}/hourly-history.rsl" CONUS_DIR="${STUBS}/conus-sized" \
         DYNAMODB_RECORDER="${STUBS}/bin/real-recorder.sh" OPERATING_SYSTEM="Test OS"
     item="$(sed -n '/^{/,$p' "${RECJSON}")"
-    for attr in '"num_cells_million": {"N": "90.135"}' '"simulated_minutes": {"S": "360"}' \
-                '"num_timesteps": {"S": "12"}' "\"io_form\": {\"S\": \"${io}\"}"; do
+    for attr in '"num_cells_million": {"N": "90.135"}' '"simulated_minutes": {"N": "360"}' \
+                '"num_timesteps": {"N": "12"}' "\"io_form\": {\"N\": \"${io}\"}"; do
         grep -qF -- "${attr}" <<<"${item}" && ok "the stored item holds ${attr}" \
             || bad "the stored item holds ${attr}" "${attr}" \
                    "$(grep -E 'cells|minutes|timesteps"|io_form' <<<"${item}" | tr '\n' '|')"
